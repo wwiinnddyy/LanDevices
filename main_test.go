@@ -293,8 +293,8 @@ func TestLanDevicesClientFlows(t *testing.T) {
 	if tt.HasText("示例 U 盘 (E:\\)") {
 		t.Fatalf("USB popup must NOT be rendered inside the main window; texts=%q", tt.Texts())
 	}
-	ptt := ui.NewTester(console.USBPopupView, 348, 168)
-	if !ptt.HasText("示例 U 盘 (E:\\)") || !ptt.HasText("关闭U盘弹窗") || !ptt.HasText("安全查杀") {
+	ptt := ui.NewTester(console.USBPopupView, 376, 170)
+	if !ptt.HasText("示例 U 盘 (E:)") || !ptt.HasText("关闭U盘弹窗") || !ptt.HasText("安全查杀") {
 		t.Fatalf("standalone usb popup window missing expected content; texts=%q", ptt.Texts())
 	}
 	if err := ptt.Click("关闭U盘弹窗"); err != nil {

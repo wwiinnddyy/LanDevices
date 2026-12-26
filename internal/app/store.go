@@ -94,6 +94,7 @@ type App struct {
 	usbPopupOpen    *ui.Signal[bool]
 	usbPopupPreview *ui.Signal[bool]
 	usbPopupDrive   *ui.Signal[usb.Drive]
+	usbPopupErr     *ui.Signal[string]
 
 	// Real local device telemetry
 	hostInfo *ui.Signal[sysinfo.Info]
@@ -298,9 +299,10 @@ func NewWithOptions(opts Options) *App {
 		usbDrives:      ui.NewSignalFunc(initUSB, usb.EqualDrives),
 		usbAutoPopup:   ui.NewSignal(true),
 		usbAutoScan:    ui.NewSignal(false),
-		usbPopupOpen:   ui.NewSignal(false),
+		usbPopupOpen:    ui.NewSignal(false),
 		usbPopupPreview: ui.NewSignal(false),
-		usbPopupDrive:  ui.NewSignal(usb.Drive{}),
+		usbPopupDrive:   ui.NewSignal(usb.Drive{}),
+		usbPopupErr:     ui.NewSignal(""),
 		notice:         ui.NewSignal(""),
 		noticeKind:     ui.NewSignal(LogInfo),
 		hostInfo:       ui.NewSignalFunc(info, hostInfoEqual),
@@ -829,6 +831,7 @@ func (a *App) StartBackgroundServices() {
 					if a.usbAutoPopup.Peek() {
 						a.dockMenu.Set("")
 						a.usbPopupPreview.Set(false)
+						a.usbPopupErr.Set("")
 						a.usbPopupDrive.Set(ev.Drive)
 						a.usbPopupOpen.Set(true)
 						if a.usbPopupAct.Show != nil {
@@ -868,6 +871,7 @@ func (a *App) RefreshUSBDrives(notify bool) {
 func (a *App) PreviewUSBPopup() {
 	a.dockMenu.Set("")
 	a.usbPopupPreview.Set(true)
+	a.usbPopupErr.Set("")
 	a.usbPopupDrive.Set(usb.Drive{
 		MountPath:  `E:\`,
 		Label:      "示例 U 盘",
@@ -883,13 +887,32 @@ func (a *App) PreviewUSBPopup() {
 	}
 }
 
+// MarkUSBPopupClosed syncs state when the standalone OS popup window is closed externally.
+func (a *App) MarkUSBPopupClosed() {
+	a.usbPopupOpen.Set(false)
+	a.usbPopupPreview.Set(false)
+	a.usbPopupErr.Set("")
+}
+
 // CloseUSBPopup dismisses the standalone floating USB assistant window.
 func (a *App) CloseUSBPopup() {
 	a.usbPopupOpen.Set(false)
 	a.usbPopupPreview.Set(false)
+	a.usbPopupErr.Set("")
 	if a.usbPopupAct.Hide != nil {
 		a.usbPopupAct.Hide()
 	}
+}
+
+// OpenUSBFromPopup opens a removable drive path and shows errors inline inside the popup if needed.
+func (a *App) OpenUSBFromPopup(mountPath string) {
+	if err := openLocalPath(mountPath); err != nil {
+		a.usbPopupErr.Set(err.Error())
+		a.showNotice(LogWarn, err.Error())
+		return
+	}
+	a.usbPopupErr.Set("")
+	a.CloseUSBPopup()
 }
 
 // ScanUSBDrive brings the main window to the foreground, switches to antivirus, and scans mountPath.
@@ -915,10 +938,14 @@ func (a *App) EjectUSBDrive(mountPath string) {
 		}
 		a.post(func() {
 			if err != nil {
+				if a.usbPopupOpen.Peek() && a.usbPopupDrive.Peek().MountPath == mountPath {
+					a.usbPopupErr.Set(err.Error())
+				}
 				a.showNotice(LogWarn, err.Error())
 				return
 			}
 			a.usbDrives.Set(ds)
+			a.usbPopupErr.Set("")
 			if a.usbPopupOpen.Peek() && a.usbPopupDrive.Peek().MountPath == mountPath {
 				a.CloseUSBPopup()
 			}

@@ -2,6 +2,7 @@ package app
 
 import (
 	"fmt"
+	"strings"
 
 	"github.com/ELY-Open-Source/CrychicUI/button"
 	"github.com/ELY-Open-Source/CrychicUI/feedback"
@@ -153,52 +154,74 @@ func (a *App) usbSettingsCard() {
 	})
 }
 
+func formatDriveTag(mountPath string) string {
+	p := strings.TrimSpace(mountPath)
+	if len(p) >= 2 && p[1] == ':' {
+		return strings.TrimRight(p, `\/`)
+	}
+	return p
+}
+
 // USBPopupView builds the standalone borderless always-on-top desktop window
 // shown at the bottom-right corner of the screen when a removable drive is attached.
+// The outer transparent gutter holds a soft drop shadow without triggering DWM's
+// overlapped border/top-line artifacts on Windows 10/11.
 func (a *App) USBPopupView() {
-	a.usbCtx = ui.Current()
-	a.applyThemeTo(a.usbCtx)
+	if cur := ui.Current(); cur != a.usbCtx {
+		a.usbCtx = cur
+		a.applyThemeTo(cur)
+	}
 
-	ui.DynamicOn(func() string {
-		d := a.usbPopupDrive.Get()
-		return fmt.Sprintf("%s|%s|%v|%.1f|%d|%d", d.MountPath, d.Label, a.usbPopupPreview.Get(), d.UsedPct, d.FreeBytes, d.TotalBytes)
-	}, func(_ string) {
-		d := a.usbPopupDrive.Peek()
-		isPreview := a.usbPopupPreview.Peek()
-		fsLabel := d.FileSystem
-		if fsLabel == "" {
-			fsLabel = "可移动盘"
-		}
-		if d.MountPath == "" {
-			d = usb.Drive{MountPath: `E:\`, Label: "可移动磁盘", FileSystem: "exFAT"}
-		}
+	popupBg := s.LightDark(s.Hex("#FFFFFF"), s.Hex("#181B22"))
+	popupBorder := s.LightDark(s.RGBA(15, 23, 42, 0.14), s.RGBA(255, 255, 255, 0.12))
+	popupShadow := s.BoxShadow{
+		Y:     5,
+		Blur:  14,
+		Color: s.LightDark(s.RGBA(15, 23, 42, 0.18), s.RGBA(0, 0, 0, 0.56)),
+	}
 
-		ui.Column().BaseStyle(colBase, s.Gap(12), s.Padding(14, 16)).Style(
-			filled,
-			s.Radius(16),
-			s.Background(floatBarBg),
+	ui.Box().BaseStyle(colBase, s.Padding(10, 16, 22, 16)).Style(filled).Children(func() {
+		ui.Column().BaseStyle(colBase, s.Gap(10), s.Padding(13, 15)).Style(
+			fillW,
+			s.Radius(14),
+			s.Background(popupBg),
 			s.BorderWidth(1),
-			s.BorderColor(s.Palette.Accent.Alpha(0.36)),
-			s.Overflow(s.Clip),
+			s.BorderColor(popupBorder),
+			s.Shadow(popupShadow),
 		).Children(func() {
-			// Draggable top header strip (moveable standalone floating window)
-			ui.Box().DragWindow().BaseStyle(rowBase, s.Gap(10)).Style(fillW).Children(func() {
-				ui.Box().BaseStyle(rowBase, s.Justify(s.Center), s.Size(36, 36), noShrink).Style(
-					s.Radius(kit.Radius(0.95)),
-					s.Background(s.Palette.Accent.Alpha(0.14)),
-					s.TextColor(s.Palette.Accent),
-				).Children(func() {
-					ui.Icon(icon.Must("usb")).Style(s.Size(18, 18))
-				})
-				ui.Column().BaseStyle(colBase, s.Gap(2)).Style(flexGrow).Children(func() {
-					ui.Box().BaseStyle(rowBase, s.Gap(6)).Children(func() {
-						ui.Text(fmt.Sprintf("%s (%s)", d.Label, d.MountPath)).Style(bold, s.FontSize(kit.Rem(0.92)), single)
-						if isPreview {
-							kit.Chip("预览", s.Palette.Accent)
-						}
+			// Split header: left region drags the window; right close button never conflicts with drag hit-testing.
+			ui.Box().BaseStyle(rowBase, s.Gap(8)).Style(fillW).Children(func() {
+				ui.Box().DragWindow().BaseStyle(rowBase, s.Gap(10)).Style(flexGrow).Children(func() {
+					ui.Box().BaseStyle(rowBase, s.Justify(s.Center), s.Size(34, 34), noShrink).Style(
+						s.Radius(kit.Radius(0.95)),
+						s.Background(s.Palette.Accent.Alpha(0.14)),
+						s.TextColor(s.Palette.Accent),
+					).Children(func() {
+						ui.Icon(icon.Must("usb")).Style(s.Size(17, 17))
 					})
-					kit.Muted(fsLabel + " · 已安全识别").Style(s.FontSize(kit.Rem(0.73)), single)
+					ui.Column().BaseStyle(colBase, s.Gap(1)).Style(flexGrow).Children(func() {
+						ui.Box().BaseStyle(rowBase, s.Gap(6)).Children(func() {
+							ui.Text(func() string {
+								d := a.usbPopupDrive.Get()
+								if d.MountPath == "" {
+									return "可移动磁盘"
+								}
+								return fmt.Sprintf("%s (%s)", d.Label, formatDriveTag(d.MountPath))
+							}).Style(bold, s.FontSize(kit.Rem(0.92)), single)
+							ui.Show(a.usbPopupPreview.Get, func() {
+								kit.Chip("预览", s.Palette.Accent)
+							})
+						})
+						kit.Muted(func() string {
+							fsLabel := a.usbPopupDrive.Get().FileSystem
+							if fsLabel == "" {
+								fsLabel = "可移动盘"
+							}
+							return fsLabel + " · 已安全识别"
+						}).Style(s.FontSize(kit.Rem(0.72)), single)
+					})
 				})
+
 				ui.ButtonBase().Label("关闭U盘弹窗").Tooltip("关闭").BaseStyle(rowBase, s.Justify(s.Center), s.Size(26, 26), noShrink).Style(
 					s.Radius(999),
 					s.TextColor(s.Palette.TextMuted),
@@ -208,22 +231,38 @@ func (a *App) USBPopupView() {
 				})
 			})
 
-			// Storage gauge
-			if d.TotalBytes > 0 {
+			// Storage gauge (or concise fallback when unformatted/empty reader)
+			ui.DynamicOn(func() bool { return a.usbPopupDrive.Get().TotalBytes > 0 }, func(hasCap bool) {
+				if !hasCap {
+					kit.Muted("正在读取介质容量信息…").Style(s.FontSize(kit.Rem(0.74)))
+					return
+				}
 				ui.Column().BaseStyle(colBase, s.Gap(4)).Style(fillW).Children(func() {
-					pct := clampPct(d.UsedPct) / 100.0
-					feedback.ProgressBar("U盘已用空间", func() float64 { return pct })
+					feedback.ProgressBar("U盘已用空间", func() float64 {
+						return clampPct(a.usbPopupDrive.Get().UsedPct) / 100.0
+					})
 					ui.Box().BaseStyle(rowBase, s.Justify(s.SpaceBetween)).Style(fillW).Children(func() {
-						kit.Muted(fmt.Sprintf("已用 %.0f%%", clampPct(d.UsedPct))).Style(s.FontSize(kit.Rem(0.72)))
-						kit.Muted(fmt.Sprintf("可用 %s / %s", cleaner.FormatBytes(int64(d.FreeBytes)), cleaner.FormatBytes(int64(d.TotalBytes)))).Style(s.FontSize(kit.Rem(0.72)))
+						kit.Muted(func() string {
+							return fmt.Sprintf("已用 %.0f%%", clampPct(a.usbPopupDrive.Get().UsedPct))
+						}).Style(s.FontSize(kit.Rem(0.72)))
+						kit.Muted(func() string {
+							d := a.usbPopupDrive.Get()
+							return fmt.Sprintf("可用 %s / %s", cleaner.FormatBytes(int64(d.FreeBytes)), cleaner.FormatBytes(int64(d.TotalBytes)))
+						}).Style(s.FontSize(kit.Rem(0.72)))
 					})
 				})
-			}
+			})
 
-			// Classic security-suite action buttons
+			// Inline error cue when eject/open fails while main window may be minimized or hidden
+			ui.Show(func() bool { return a.usbPopupErr.Get() != "" }, func() {
+				ui.Text(a.usbPopupErr.Get).Style(s.FontSize(kit.Rem(0.72)), s.TextColor(s.Palette.Danger), single)
+			})
+
+			// Classic security-suite action row
 			ui.Box().BaseStyle(rowBase, s.Gap(8)).Style(fillW).Children(func() {
 				button.Solid("安全查杀", func() {
-					if isPreview {
+					d := a.usbPopupDrive.Peek()
+					if a.usbPopupPreview.Peek() {
 						a.CloseUSBPopup()
 						a.showNotice(LogInfo, "预览模式：实际插入 U 盘后将立即扫描该盘")
 						return
@@ -232,15 +271,17 @@ func (a *App) USBPopupView() {
 					a.ScanUSBDrive(d.MountPath)
 				}).Style(flexGrow)
 				button.Outline("打开", func() {
-					if isPreview {
+					d := a.usbPopupDrive.Peek()
+					if a.usbPopupPreview.Peek() {
 						a.CloseUSBPopup()
 						a.showNotice(LogInfo, "预览模式：实际插入后将打开对应盘符")
 						return
 					}
-					a.OpenLocalPath(d.MountPath)
+					a.OpenUSBFromPopup(d.MountPath)
 				})
 				button.Ghost("弹出", func() {
-					if isPreview {
+					d := a.usbPopupDrive.Peek()
+					if a.usbPopupPreview.Peek() {
 						a.CloseUSBPopup()
 						a.showNotice(LogInfo, "预览模式：已关闭演示悬浮窗")
 						return

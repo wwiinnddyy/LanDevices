@@ -25,12 +25,19 @@ func main() {
 			Content:           ui.View(console.View),
 		})
 		var usbWin *mygo.Window
-		const popupW, popupH = 348, 168
+		const (
+			popupCardW, popupCardH = 344, 138
+			popupPadL, popupPadT   = 16, 10
+			popupPadR, popupPadB   = 16, 22
+			popupW                 = popupCardW + popupPadL + popupPadR
+			popupH                 = popupCardH + popupPadT + popupPadB
+		)
 
 		popupPos := func() (int, int) {
 			wa := mygo.Screen.PrimaryDisplay().WorkArea
-			x := wa.X + wa.Width - popupW - 16
-			y := wa.Y + wa.Height - popupH - 16
+			// Align the visible card (not the transparent shadow gutter) 16px from edge & taskbar.
+			x := wa.X + wa.Width - popupW + popupPadR - 16
+			y := wa.Y + wa.Height - popupH + popupPadB - 16
 			if x < wa.X {
 				x = wa.X
 			}
@@ -50,18 +57,26 @@ func main() {
 					Position:        &mygo.Point{X: x, Y: y},
 					Frameless:       true,
 					Transparent:     true,
-					CornerRadius:    16,
+					BackgroundColor: "#00000000",
+					CornerRadius:    0,
+					DisableShadow:   true,
 					DisableResize:   true,
 					DisableMinimize: true,
 					DisableMaximize: true,
 					DisableFocus:    true,
 					AlwaysOnTop:     true,
 					SkipTaskbar:     true,
+					Panel:           true,
 					Content:         ui.View(console.USBPopupView),
+				})
+				usbWin.OnClosed(func() {
+					usbWin = nil
+					console.MarkUSBPopupClosed()
 				})
 				return
 			}
 			usbWin.SetPosition(x, y)
+			usbWin.SetAlwaysOnTop(true)
 			usbWin.ShowInactive()
 		}
 
