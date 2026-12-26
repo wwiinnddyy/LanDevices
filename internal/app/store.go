@@ -68,8 +68,9 @@ type App struct {
 	cleanLastSkip    *ui.Signal[int]
 	cancelCleanOp    context.CancelFunc
 
-	// Antivirus backend state (Windows Defender / Linux Zig zav)
-	avPhase      *ui.Signal[string] // "idle", "scanning", "clean", "threat", "error"
+	// Antivirus backend state (built-in Zig zav default; optional Windows Defender)
+	avEngineLabel *ui.Signal[string]
+	avPhase       *ui.Signal[string] // "idle", "scanning", "clean", "threat", "error"
 	avProgress   *ui.Signal[float64]
 	avStage      *ui.Signal[string]
 	avLastScan   *ui.Signal[string]
@@ -219,6 +220,7 @@ func NewWithOptions(opts Options) *App {
 		cleanStage:       ui.NewSignal(""),
 		cleanFilter:      ui.NewSignal("全部"),
 		cleanConfirmOpen:  ui.NewSignal(false),
+		avEngineLabel:     ui.NewSignal(av.AvailableEngines()[0].Label),
 		avPhase:           ui.NewSignal("idle"),
 		avProgress:        ui.NewSignal(0.0),
 		avStage:           ui.NewSignal(""),
@@ -993,6 +995,32 @@ func (a *App) InstallAllUpdates() {
 	if started > 0 {
 		a.showNotice(LogInfo, fmt.Sprintf("正在模拟安装 %d 项更新", started))
 	}
+}
+
+// SwitchAVEngine swaps the active platform antivirus backend (e.g., Built-in ZAV <-> Defender).
+func (a *App) SwitchAVEngine(label string) {
+	if a.avPhase.Peek() == "scanning" {
+		a.StopAVScan()
+	}
+	targetID := "zav"
+	for _, opt := range av.AvailableEngines() {
+		if opt.Label == label {
+			targetID = opt.ID
+			break
+		}
+	}
+	if closer, ok := a.avEngine.(interface{ Close() }); ok {
+		closer.Close()
+	}
+	a.avEngine = av.NewByID(targetID)
+	a.avEngineLabel.Set(label)
+	a.avPhase.Set("idle")
+	a.avLastOutput.Set("")
+	a.avLastDurMs.Set(0)
+	a.avLoadedOnce = false
+	a.avStatus.Set(av.Status{EngineName: a.avEngine.Name(), Detail: "正在切换引擎状态…"})
+	a.avThreats.Set([]av.Threat{})
+	a.RefreshAVStatus(true)
 }
 
 // EnsureAVStatus triggers a one-time non-blocking engine status check.

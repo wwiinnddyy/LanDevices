@@ -2,6 +2,7 @@ package app
 
 import (
 	"fmt"
+	"strings"
 
 	"github.com/ELY-Open-Source/CrychicUI/button"
 	"github.com/ELY-Open-Source/CrychicUI/choice"
@@ -110,13 +111,21 @@ func (a *App) avHero() {
 					case "active":
 						kit.Chip("实时防护运行中", s.Palette.Success)
 					case "on":
-						kit.Chip("引擎已启用", s.Palette.Accent)
+						kit.Chip("引擎已就绪", s.Palette.Success)
 					case "disabled":
 						kit.Chip("引擎未启用", s.Palette.Warning)
 					default:
 						kit.Chip("待接入引擎", s.Palette.TextMuted)
 					}
 				})
+				if opts := av.AvailableEngines(); len(opts) > 1 {
+					labels := make([]string, len(opts))
+					for i, o := range opts {
+						labels[i] = o.Label
+					}
+					seg := choice.Segments("切换杀毒引擎", labels, a.avEngineLabel)
+					seg.OnChange(func() { a.SwitchAVEngine(a.avEngineLabel.Peek()) })
+				}
 			})
 
 			kit.Muted(func() string {
@@ -171,6 +180,9 @@ func (a *App) avSummaryCards() {
 			return "未获取"
 		}, func() string {
 			if t := a.avStatus.Get().SignatureUpdated; t != "" {
+				if strings.HasPrefix(t, "内置") {
+					return t
+				}
 				return "更新于 " + t
 			}
 			return "点击「更新病毒库」同步"
@@ -267,7 +279,7 @@ func (a *App) avCustomScanPanel() {
 				a.StartAVScan(av.ScanCustom, a.avCustomPath.Peek())
 			})
 		})
-		kit.Muted("Windows 上调用 MpCmdRun.exe -Scan -ScanType 3 -File <路径>；路径需真实存在且有读取权限。").Style(s.FontSize(kit.Rem(0.78)))
+		kit.Muted("内置 ZAV 直接在进程内按路径递归扫描（跳过符号链接与 >32MB 文件）；切到 Defender 时调用 MpCmdRun.exe。").Style(s.FontSize(kit.Rem(0.78)))
 	})
 }
 

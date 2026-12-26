@@ -86,7 +86,23 @@ type Engine interface {
 	ListThreats(ctx context.Context) ([]Threat, error)
 }
 
-// New returns the platform-native antivirus engine.
+// EngineOption describes a selectable antivirus backend on the current OS.
+type EngineOption struct {
+	ID    string
+	Label string
+}
+
+// New returns the default built-in antivirus engine (Zig zav).
 func New() Engine {
 	return newPlatformEngine()
+}
+
+// AvailableEngines returns all antivirus backends supported on the current OS.
+func AvailableEngines() []EngineOption {
+	return platformEngines()
+}
+
+// NewByID instantiates an engine by ID ("zav" or "defender").
+func NewByID(id string) Engine {
+	return newPlatformEngineByID(id)
 }

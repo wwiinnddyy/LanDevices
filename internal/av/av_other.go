@@ -6,6 +6,12 @@ import "context"
 
 func newPlatformEngine() Engine { return stubEngine{} }
 
+func platformEngines() []EngineOption {
+	return []EngineOption{{ID: "stub", Label: "待适配"}}
+}
+
+func newPlatformEngineByID(string) Engine { return stubEngine{} }
+
 type stubEngine struct{}
 
 func (stubEngine) Name() string { return "待平台适配" }

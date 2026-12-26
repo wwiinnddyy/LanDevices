@@ -8,8 +8,21 @@ import (
 )
 
 func newPlatformEngine() Engine {
-	mp := findMpCmdRun()
-	return newDefenderEngine(mp, execRunner{})
+	return NewZav()
+}
+
+func platformEngines() []EngineOption {
+	return []EngineOption{
+		{ID: "zav", Label: "内置 ZAV"},
+		{ID: "defender", Label: "Defender"},
+	}
+}
+
+func newPlatformEngineByID(id string) Engine {
+	if id == "defender" {
+		return newDefenderEngine(findMpCmdRun(), execRunner{})
+	}
+	return NewZav()
 }
 
 func findMpCmdRun() string {
