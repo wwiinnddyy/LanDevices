@@ -35,11 +35,11 @@ const (
 
 var (
 	// ErrNotConfigured is returned when Logto endpoint or app ID has not been supplied yet.
-	ErrNotConfigured = errors.New("尚未配置 Logto 服务地址或 App ID")
+	ErrNotConfigured = errors.New("尚未配置认证服务地址或应用标识")
 	// ErrOIDCPending is returned by the stub adapter until the real PKCE browser flow is wired.
-	ErrOIDCPending = errors.New("Logto 配置已就绪，待接入真实 OIDC + PKCE 登录回调")
+	ErrOIDCPending = errors.New("账户配置已就绪，待接入登录回调")
 	// ErrNotSignedIn is returned when a session token is requested while signed out.
-	ErrNotSignedIn = errors.New("当前尚未登录 Logto 账户")
+	ErrNotSignedIn = errors.New("当前尚未登录")
 )
 
 // Config holds Logto Native App OIDC parameters supplied via Settings or environment.
@@ -100,20 +100,20 @@ func ValidateConfig(cfg Config) (ValidatedConfig, error) {
 	}
 	u, err := url.Parse(rawEP)
 	if err != nil || u.Host == "" {
-		return ValidatedConfig{}, errors.New("Logto 域名地址格式无效")
+		return ValidatedConfig{}, errors.New("认证服务地址格式无效")
 	}
 	isLocal := u.Hostname() == "127.0.0.1" || u.Hostname() == "localhost" || u.Hostname() == "::1"
 	if u.Scheme != "https" && !(u.Scheme == "http" && isLocal) {
-		return ValidatedConfig{}, errors.New("Logto 地址必须使用 HTTPS（本机调试可使用 http://localhost / 127.0.0.1）")
+		return ValidatedConfig{}, errors.New("认证服务地址必须使用 HTTPS（本机调试可使用 localhost）")
 	}
 	if u.RawQuery != "" || u.Fragment != "" {
-		return ValidatedConfig{}, errors.New("Logto 域名地址不要包含查询参数或锚点")
+		return ValidatedConfig{}, errors.New("认证服务地址不要包含查询参数或锚点")
 	}
 	base := strings.TrimRight(u.String(), "/")
 
 	appID := strings.TrimSpace(cfg.AppID)
 	if appID == "" {
-		return ValidatedConfig{}, errors.New("请填写 Logto Native App 的 App ID")
+		return ValidatedConfig{}, errors.New("请填写应用标识 (App ID)")
 	}
 
 	redirect := strings.TrimSpace(cfg.RedirectURI)

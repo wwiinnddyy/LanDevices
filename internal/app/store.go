@@ -113,10 +113,11 @@ type App struct {
 	rcStats        *ui.Signal[remote.ClientStats]
 	rcErrorMsg     *ui.Signal[string]
 
-	// Logto account state (real OIDC + PKCE S256 with ES384 verification)
-	authState      *ui.Signal[string]
-	authUser       *ui.Signal[auth.User]
-	logtoEndpoint  *ui.Signal[string]
+	// Account state (backend uses OIDC + PKCE transparently)
+	authState       *ui.Signal[string]
+	authUser        *ui.Signal[auth.User]
+	authShowAdv     *ui.Signal[bool]
+	logtoEndpoint   *ui.Signal[string]
 	logtoAppID     *ui.Signal[string]
 	logtoRedirect  *ui.Signal[string]
 	logtoDiscovery *ui.Signal[string]
@@ -265,6 +266,7 @@ func NewWithOptions(opts Options) *App {
 		rcErrorMsg:     ui.NewSignal(""),
 		authState:         ui.NewSignal(string(ap.State())),
 		authUser:          ui.NewSignal(initUser),
+		authShowAdv:       ui.NewSignal(false),
 		logtoEndpoint:     ui.NewSignal(authCfg.Endpoint),
 		logtoAppID:        ui.NewSignal(authCfg.AppID),
 		logtoRedirect:     ui.NewSignal(authCfg.RedirectURI),
@@ -1431,19 +1433,19 @@ func (a *App) ApplyLogtoConfig() {
 	a.logtoEndpoint.Set(v.NormalizedEndpoint)
 	a.logtoRedirect.Set(v.RedirectURI)
 	a.logtoDiscovery.Set(v.DiscoveryURL)
-	a.logtoStatusMsg.Set("Discovery：" + v.DiscoveryURL)
-	a.appendLog("账户", LogOK, a.hostInfo.Peek().Hostname, "已校验并保存 Logto OIDC 配置")
-	a.showNotice(LogOK, "Logto 配置校验通过")
+	a.logtoStatusMsg.Set("已校验：" + v.NormalizedEndpoint)
+	a.appendLog("账户", LogOK, a.hostInfo.Peek().Hostname, "已校验并保存认证服务配置")
+	a.showNotice(LogOK, "认证服务配置校验通过")
 }
 
-// SignInLogto launches the real browser OIDC + PKCE (S256) login flow (or cancels if pending).
+// SignInLogto launches the browser account login flow (or cancels if pending).
 func (a *App) SignInLogto() {
 	if a.cancelAuth != nil {
 		a.cancelAuth()
 		a.cancelAuth = nil
 		a.authState.Set(string(auth.StateSignedOut))
 		a.logtoStatusMsg.Set("已取消登录")
-		a.showNotice(LogInfo, "已取消 Logto 登录")
+		a.showNotice(LogInfo, "已取消登录")
 		return
 	}
 	if _, err := a.authProvider.Configure(auth.Config{
@@ -1460,8 +1462,8 @@ func (a *App) SignInLogto() {
 	ctx, cancel := context.WithCancel(context.Background())
 	a.cancelAuth = cancel
 	a.authState.Set(string(auth.StateSigningIn))
-	a.logtoStatusMsg.Set("已在浏览器打开 Logto 登录页，完成后会自动返回…")
-	a.showNotice(LogInfo, "请在系统浏览器中完成 Logto 登录")
+	a.logtoStatusMsg.Set("已在系统浏览器中打开登录页，完成后会自动返回…")
+	a.showNotice(LogInfo, "请在浏览器中完成登录")
 
 	go func() {
 		sess, err := a.authProvider.SignIn(ctx)
@@ -1474,7 +1476,7 @@ func (a *App) SignInLogto() {
 					return
 				}
 				a.logtoStatusMsg.Set(err.Error())
-				a.appendLog("账户", LogWarn, a.hostInfo.Peek().Hostname, "Logto 登录失败："+err.Error())
+				a.appendLog("账户", LogWarn, a.hostInfo.Peek().Hostname, "账户登录失败："+err.Error())
 				a.showNotice(LogWarn, err.Error())
 				return
 			}
@@ -1490,15 +1492,15 @@ func (a *App) SignInLogto() {
 				label = sess.User.ID
 			}
 			a.logtoStatusMsg.Set("")
-			a.appendLog("账户", LogOK, a.hostInfo.Peek().Hostname, "已登录 Logto 账户："+label)
+			a.appendLog("账户", LogOK, a.hostInfo.Peek().Hostname, "已登录账户："+label)
 			a.showNotice(LogOK, "欢迎回来，"+label)
 		})
 	}()
 }
 
-// RefreshLogtoSession rotates the refresh token and reloads /oidc/me profile claims.
+// RefreshLogtoSession rotates the refresh token and reloads profile claims.
 func (a *App) RefreshLogtoSession() {
-	a.logtoStatusMsg.Set("正在刷新 Logto 账户资料…")
+	a.logtoStatusMsg.Set("正在刷新账户资料…")
 	go func() {
 		ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
 		defer cancel()
@@ -1506,13 +1508,13 @@ func (a *App) RefreshLogtoSession() {
 		a.post(func() {
 			if err != nil {
 				a.logtoStatusMsg.Set("刷新失败：" + err.Error())
-				a.showNotice(LogWarn, "刷新会话失败："+err.Error())
+				a.showNotice(LogWarn, "刷新账户资料失败："+err.Error())
 				return
 			}
 			a.authUser.Set(sess.User)
 			a.authState.Set(string(auth.StateSignedIn))
 			a.logtoStatusMsg.Set("")
-			a.showNotice(LogOK, "已刷新 Logto 账户资料")
+			a.showNotice(LogOK, "已刷新账户资料")
 		})
 	}()
 }
@@ -1530,6 +1532,6 @@ func (a *App) SignOutLogto() {
 	a.authUser.Set(auth.User{})
 	a.authState.Set(string(a.authProvider.State()))
 	a.logtoStatusMsg.Set("")
-	a.appendLog("账户", LogInfo, a.hostInfo.Peek().Hostname, "已退出 Logto 账户")
-	a.showNotice(LogInfo, "已退出 Logto 账户")
+	a.appendLog("账户", LogInfo, a.hostInfo.Peek().Hostname, "已退出当前账户")
+	a.showNotice(LogInfo, "已退出登录")
 }

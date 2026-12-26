@@ -50,15 +50,15 @@ func (a *App) settingsPage() {
 		})
 
 		floatCard().Style(fillW).Children(func() {
-			kit.CardHead("user-round-key", "Logto 账户", func() {
+			kit.CardHead("user-round-key", "阑山账户", func() {
 				ui.DynamicOn(a.authState.Get, func(st string) {
 					switch auth.State(st) {
 					case auth.StateSignedIn:
 						kit.Chip("已登录", s.Palette.Success)
 					case auth.StateSigningIn:
-						kit.Chip("等待浏览器登录…", s.Palette.Accent)
+						kit.Chip("正在登录…", s.Palette.Accent)
 					case auth.StateSignedOut:
-						kit.Chip("已就绪 · 未登录", s.Palette.Accent)
+						kit.Chip("未登录", s.Palette.TextMuted)
 					case auth.StateError:
 						kit.Chip("登录异常", s.Palette.Warning)
 					default:
@@ -119,39 +119,59 @@ func (a *App) settingsPage() {
 						return
 					}
 
-					ui.Column().BaseStyle(colBase, s.Gap(14)).Style(fillW).Children(func() {
+					ui.Box().BaseStyle(rowBase, s.Gap(14)).Style(fillW).Children(func() {
+						ui.Column().BaseStyle(colBase, s.Gap(3)).Style(flexGrow).Children(func() {
+							ui.Text("登录你的账户").Style(bold, s.FontSize(kit.Rem(0.95)))
+							kit.Muted("支持邮箱、用户名、Passkey 及第三方快捷登录，登录后同步账户资料。").Style(s.FontSize(kit.Rem(0.8)))
+						})
+						button.Ghost(func() string {
+							if a.authShowAdv.Get() {
+								return "收起高级"
+							}
+							return "高级设置"
+						}, func() { a.authShowAdv.Set(!a.authShowAdv.Peek()) })
+						button.Solid(func() string {
+							if auth.State(a.authState.Get()) == auth.StateSigningIn {
+								return "取消登录"
+							}
+							return "立即登录"
+						}, a.SignInLogto)
+					})
+				})
+
+				ui.Show(func() bool {
+					return auth.State(a.authState.Get()) != auth.StateSignedIn && a.authShowAdv.Get()
+				}, func() {
+					ui.Column().BaseStyle(colBase, s.Gap(12), s.Padding(12, 14)).Style(
+						fillW,
+						s.Radius(kit.Radius(1.0)),
+						s.Background(s.Palette.Surface.Alpha(0.65)),
+						s.BorderWidth(1),
+						s.BorderColor(s.Palette.Border),
+					).Children(func() {
 						ui.Box().BaseStyle(rowBase, s.Gap(12)).Style(fillW).Children(func() {
-							ui.Column().BaseStyle(colBase, s.Gap(2)).Style(s.Width(200), noShrink).Children(func() {
-								ui.Text("Logto 域名").Style(bold, s.FontSize(kit.Rem(0.92)))
-								kit.Muted("公开 OIDC 服务地址（ES384）").Style(s.FontSize(kit.Rem(0.78)))
+							ui.Column().BaseStyle(colBase, s.Gap(2)).Style(s.Width(170), noShrink).Children(func() {
+								ui.Text("认证服务地址").Style(bold, s.FontSize(kit.Rem(0.88)))
 							})
-							ui.TextInput(a.logtoEndpoint).Placeholder(auth.DefaultEndpoint).Label("Logto 域名").Style(flexGrow)
+							ui.TextInput(a.logtoEndpoint).Placeholder(auth.DefaultEndpoint).Label("认证服务地址").Style(flexGrow)
 						})
 
 						ui.Box().BaseStyle(rowBase, s.Gap(12)).Style(fillW).Children(func() {
-							ui.Column().BaseStyle(colBase, s.Gap(2)).Style(s.Width(200), noShrink).Children(func() {
-								ui.Text("App ID").Style(bold, s.FontSize(kit.Rem(0.92)))
-								kit.Muted("Native App · PKCE S256 无密钥").Style(s.FontSize(kit.Rem(0.78)))
+							ui.Column().BaseStyle(colBase, s.Gap(2)).Style(s.Width(170), noShrink).Children(func() {
+								ui.Text("应用标识 (App ID)").Style(bold, s.FontSize(kit.Rem(0.88)))
 							})
-							ui.TextInput(a.logtoAppID).Placeholder(auth.DefaultAppID).Label("Logto App ID").Style(flexGrow)
+							ui.TextInput(a.logtoAppID).Placeholder(auth.DefaultAppID).Label("应用标识").Style(flexGrow)
 						})
 
 						ui.Box().BaseStyle(rowBase, s.Gap(12)).Style(fillW).Children(func() {
-							ui.Column().BaseStyle(colBase, s.Gap(2)).Style(s.Width(200), noShrink).Children(func() {
-								ui.Text("回调地址").Style(bold, s.FontSize(kit.Rem(0.92)))
-								kit.Muted("本机回环回调端口").Style(s.FontSize(kit.Rem(0.78)))
+							ui.Column().BaseStyle(colBase, s.Gap(2)).Style(s.Width(170), noShrink).Children(func() {
+								ui.Text("回调地址").Style(bold, s.FontSize(kit.Rem(0.88)))
 							})
-							ui.TextInput(a.logtoRedirect).Placeholder(auth.DefaultRedirectURI).Label("Logto 回调地址").Style(flexGrow)
+							ui.TextInput(a.logtoRedirect).Placeholder(auth.DefaultRedirectURI).Label("回调地址").Style(flexGrow)
 						})
 
-						ui.Box().BaseStyle(rowBase, s.Gap(10), s.Justify(s.End)).Style(fillW).Children(func() {
+						ui.Box().BaseStyle(rowBase, s.Justify(s.End)).Style(fillW).Children(func() {
 							button.Outline("校验配置", a.ApplyLogtoConfig)
-							button.Solid(func() string {
-								if auth.State(a.authState.Get()) == auth.StateSigningIn {
-									return "取消登录"
-								}
-								return "使用 Logto 登录"
-							}, a.SignInLogto)
 						})
 					})
 				})

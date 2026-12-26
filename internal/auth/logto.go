@@ -301,7 +301,7 @@ func (c *LogtoClient) SignIn(ctx context.Context) (Session, error) {
 			}
 			writeCallbackHTML(w, http.StatusBadRequest, "登录未完成", desc)
 			select {
-			case cbCh <- cbResult{err: fmt.Errorf("Logto 登录被拒绝：%s", desc)}:
+			case cbCh <- cbResult{err: fmt.Errorf("登录未完成：%s", desc)}:
 			default:
 			}
 			return
@@ -514,18 +514,18 @@ func (c *LogtoClient) fetchDiscovery(ctx context.Context, discURL string) (*disc
 	}
 	resp, err := c.httpClient.Do(req)
 	if err != nil {
-		return nil, fmt.Errorf("连接 Logto Discovery 失败：%w", err)
+		return nil, fmt.Errorf("连接认证服务失败：%w", err)
 	}
 	defer resp.Body.Close()
 	if resp.StatusCode != http.StatusOK {
-		return nil, fmt.Errorf("Logto Discovery 返回异常状态码 %d", resp.StatusCode)
+		return nil, fmt.Errorf("认证服务返回异常状态码 %d", resp.StatusCode)
 	}
 	var doc discoveryDoc
 	if err := json.NewDecoder(io.LimitReader(resp.Body, 1<<20)).Decode(&doc); err != nil {
-		return nil, fmt.Errorf("解析 Logto Discovery 失败：%w", err)
+		return nil, fmt.Errorf("解析认证服务信息失败：%w", err)
 	}
 	if doc.AuthorizationEndpoint == "" || doc.TokenEndpoint == "" || doc.JWKSURI == "" || doc.Issuer == "" {
-		return nil, errors.New("Logto Discovery 缺少必要 OIDC 端点")
+		return nil, errors.New("认证服务缺少必要登录端点")
 	}
 	return &doc, nil
 }
@@ -538,7 +538,7 @@ func (c *LogtoClient) exchangeToken(ctx context.Context, tokenURL string, form u
 	req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
 	resp, err := c.httpClient.Do(req)
 	if err != nil {
-		return tokenResponse{}, fmt.Errorf("请求 Logto Token 接口失败：%w", err)
+		return tokenResponse{}, fmt.Errorf("请求登录令牌失败：%w", err)
 	}
 	defer resp.Body.Close()
 	body, err := io.ReadAll(io.LimitReader(resp.Body, 1<<20))
@@ -557,7 +557,7 @@ func (c *LogtoClient) exchangeToken(ctx context.Context, tokenURL string, form u
 		if msg == "" {
 			msg = fmt.Sprintf("HTTP %d", resp.StatusCode)
 		}
-		return tokenResponse{}, fmt.Errorf("Logto Token 校验失败：%s", msg)
+		return tokenResponse{}, fmt.Errorf("登录令牌校验失败：%s", msg)
 	}
 	return tok, nil
 }
@@ -668,11 +668,11 @@ func (c *LogtoClient) fetchJWKS(ctx context.Context, jwksURL string) ([]jwkKey, 
 	}
 	resp, err := c.httpClient.Do(req)
 	if err != nil {
-		return nil, fmt.Errorf("获取 Logto JWKS 公钥失败：%w", err)
+		return nil, fmt.Errorf("获取认证公钥失败：%w", err)
 	}
 	defer resp.Body.Close()
 	if resp.StatusCode != http.StatusOK {
-		return nil, fmt.Errorf("Logto JWKS 返回异常状态码 %d", resp.StatusCode)
+		return nil, fmt.Errorf("认证公钥接口返回异常状态码 %d", resp.StatusCode)
 	}
 	var set jwkSet
 	if err := json.NewDecoder(io.LimitReader(resp.Body, 1<<20)).Decode(&set); err != nil {

@@ -256,12 +256,12 @@ func (a *App) remoteInfoPanel() {
 	_, supportDesc := remote.PlatformSupport()
 	ui.Column().BaseStyle(colBase, s.Gap(14), s.Padding(16)).Style(fillW).Children(func() {
 		display.DescriptionList(func() []display.KeyValuePair {
-			authText := "未配置（本地独立直连模式）"
+			authText := "未登录（本地独立模式）"
 			switch auth.State(a.authState.Get()) {
 			case auth.StateSignedOut:
-				authText = "已接入 auth.lincube.top（未登录）"
+				authText = "未登录"
 			case auth.StateSigningIn:
-				authText = "正在等待浏览器登录…"
+				authText = "正在登录…"
 			case auth.StateSignedIn:
 				u := a.authUser.Get()
 				name := u.Name
@@ -279,12 +279,12 @@ func (a *App) remoteInfoPanel() {
 				{ID: "relay", Key: "中继策略", Value: "直连无中转（局域网 / VPN / 异地组网直达）"},
 				{ID: "oscap", Key: "本平台能力", Value: supportDesc},
 				{ID: "codec", Key: "当前编码", Value: "JPEG 帧流（静止零流量）；后续可扩展硬件 H.264/HEVC"},
-				{ID: "logto", Key: "Logto 账户", Value: authText},
+				{ID: "account", Key: "当前账户", Value: authText},
 			}
 		})
 
 		ui.Box().BaseStyle(rowBase, s.Gap(10)).Children(func() {
-			button.Solid("配置 Logto 账户", func() { a.activePage.Set(PageSettings) })
+			button.Solid("管理账户", func() { a.activePage.Set(PageSettings) })
 		})
 	})
 }

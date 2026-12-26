@@ -306,7 +306,7 @@ func TestLanDevicesClientFlows(t *testing.T) {
 		t.Fatalf("nav settings: %v", err)
 	}
 	tt.Frame()
-	if !tt.HasText("Logto 账户") || !tt.HasText("集控服务端接入（客户端预留）") {
+	if !tt.HasText("阑山账户") || !tt.HasText("立即登录") || !tt.HasText("集控服务端接入（客户端预留）") {
 		t.Errorf("settings page missing account/enrollment sections; texts=%q", tt.Texts())
 	}
 	assertClean(t, tt, "settings")
