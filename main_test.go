@@ -11,34 +11,8 @@ import (
 	"github.com/wwiinnddyy/LanDevices/internal/app"
 	"github.com/wwiinnddyy/LanDevices/internal/auth"
 	"github.com/wwiinnddyy/LanDevices/internal/cleaner"
-	"github.com/wwiinnddyy/LanDevices/internal/remote"
 	"github.com/wwiinnddyy/LanDevices/internal/sysinfo"
 )
-
-type fakeRemoteBackend struct {
-	det      remote.Detection
-	status   remote.DeviceStatus
-	turnSet  remote.TurnMode
-	launched bool
-}
-
-func (f *fakeRemoteBackend) Detect(string) remote.Detection { return f.det }
-func (f *fakeRemoteBackend) QueryStatus(context.Context, string) (remote.DeviceStatus, error) {
-	return f.status, nil
-}
-func (f *fakeRemoteBackend) SetTurnMode(_ context.Context, _ string, mode remote.TurnMode) error {
-	f.turnSet = mode
-	return nil
-}
-func (f *fakeRemoteBackend) SetServer(context.Context, string, string) error   { return nil }
-func (f *fakeRemoteBackend) SetPassword(context.Context, string, string) error { return nil }
-func (f *fakeRemoteBackend) QueryService(context.Context, string) (remote.ServiceStatus, error) {
-	return remote.ServiceStatus{Responds: true}, nil
-}
-func (f *fakeRemoteBackend) LaunchHost(string, bool) error {
-	f.launched = true
-	return nil
-}
 
 type testCleanerProvider struct {
 	roots []string
@@ -130,23 +104,8 @@ func TestLanDevicesClientFlows(t *testing.T) {
 	}
 
 	var minCalls, maxCalls, closeCalls int
-	fakeRemote := &fakeRemoteBackend{
-		det: remote.Detection{
-			Found:      true,
-			BinaryPath: "/fake/crossdesk",
-			Source:     "custom",
-			Settings:   remote.LocalSettings{HasConfig: true, TurnMode: remote.TurnOff},
-		},
-		status: remote.DeviceStatus{
-			DeviceID: "012345678",
-			Online:   false,
-			Mode:     "stopped",
-			TurnMode: remote.TurnOff,
-		},
-	}
 	console := app.NewWithOptions(app.Options{
 		Cleaner:     cleaner.NewWithProvider(testCleanerProvider{roots: []string{tmp}}),
-		Remote:      fakeRemote,
 		Auth:        auth.NewLogtoStub(),
 		CollectInfo: func() sysinfo.Info { return fakeInfo },
 		Window: app.WindowActions{
@@ -221,20 +180,20 @@ func TestLanDevicesClientFlows(t *testing.T) {
 	}
 	assertClean(t, tt, "freeze")
 
-	// Remote control page (CrossDesk sidecar, no-relay default).
+	// Built-in remote control page (pure Go QUIC, no external app required).
 	if err := tt.Click("远程协助"); err != nil {
 		t.Fatalf("nav remote: %v", err)
 	}
 	tt.Frame()
-	if !tt.HasText("CrossDesk 已就绪") || !tt.HasText("192.168.1.10:52888") {
-		t.Fatalf("remote page missing expected sidecar state; texts=%q", tt.Texts())
+	if !tt.HasText("直连无中转") || !tt.HasText("192.168.1.10:52888") {
+		t.Fatalf("remote page missing expected built-in state; texts=%q", tt.Texts())
 	}
-	if err := tt.Click("关闭中转"); err != nil {
-		t.Fatalf("click disable relay: %v", err)
+	if err := tt.Click("被控设置"); err != nil {
+		t.Fatalf("tab remote host settings: %v", err)
 	}
-	waitForText(t, tt, "已关闭中继（TURN: off），仅允许直连")
-	if fakeRemote.turnSet != remote.TurnOff {
-		t.Errorf("expected TURN off call, got %q", fakeRemote.turnSet)
+	tt.Frame()
+	if !tt.HasText("允许远程键鼠控制") {
+		t.Fatalf("remote host settings missing control switch; texts=%q", tt.Texts())
 	}
 	assertClean(t, tt, "remote")
 

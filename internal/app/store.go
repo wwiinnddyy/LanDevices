@@ -3,6 +3,7 @@ package app
 import (
 	"context"
 	"fmt"
+	"image"
 	"slices"
 	"strings"
 	"time"
@@ -26,7 +27,6 @@ type WindowActions struct {
 // Options lets tests inject custom backends or host info collectors.
 type Options struct {
 	Cleaner     cleaner.Cleaner
-	Remote      remote.Backend
 	Auth        auth.Provider
 	CollectInfo func() sysinfo.Info
 	Window      WindowActions
@@ -34,11 +34,12 @@ type Options struct {
 
 // App holds the reactive state and actions for the LanDevices desktop client.
 type App struct {
-	ctx           *ui.Context
-	cleaner       cleaner.Cleaner
-	remoteBackend remote.Backend
-	authProvider  auth.Provider
-	collectInfo   func() sysinfo.Info
+	ctx          *ui.Context
+	cleaner      cleaner.Cleaner
+	remoteHost   *remote.Host
+	remoteClient *remote.Client
+	authProvider auth.Provider
+	collectInfo  func() sysinfo.Info
 	winActions  WindowActions
 	maximized   *ui.Signal[bool]
 
@@ -78,20 +79,28 @@ type App struct {
 	freezeSysEnabled  *ui.Signal[bool]
 	freezeDataEnabled *ui.Signal[bool]
 
-	// Remote control (CrossDesk out-of-process sidecar, no-relay default)
-	remoteTab         *ui.Signal[string]
-	remoteCustomPath  *ui.Signal[string]
-	remoteDet         *ui.Signal[remote.Detection]
-	remoteStatus      *ui.Signal[remote.DeviceStatus]
-	remoteStatusOK    *ui.Signal[bool]
-	remotePeerAddr    *ui.Signal[string]
-	remotePeerResult  *ui.Signal[string]
-	remoteNewPwd      *ui.Signal[string]
-	remoteServerInput *ui.Signal[string]
-	remoteTurnMode    *ui.Signal[string]
-	remoteRefreshing  *ui.Signal[bool]
-	remoteHeadless    *ui.Signal[bool]
-	remoteServiceMsg  *ui.Signal[string]
+	// Built-in remote control (pure Go QUIC + TLS 1.3, direct/no relay)
+	rcTab          *ui.Signal[string]
+	rcHostRunning  *ui.Signal[bool]
+	rcHostAddr     *ui.Signal[string]
+	rcHostPort     *ui.Signal[string]
+	rcHostPassword *ui.Signal[string]
+	rcHostShowPwd  *ui.Signal[bool]
+	rcHostFP       *ui.Signal[string]
+	rcHostAllowCtl *ui.Signal[bool]
+	rcHostPeer     *ui.Signal[string]
+	rcHostFrames   *ui.Signal[uint64]
+	rcHostFPS      *ui.Signal[float64]
+	rcHostQuality  *ui.Signal[float64]
+	rcTargetAddr   *ui.Signal[string]
+	rcTargetPwd    *ui.Signal[string]
+	rcTargetFP     *ui.Signal[string]
+	rcConnecting   *ui.Signal[bool]
+	rcConnected    *ui.Signal[bool]
+	rcSendControl  *ui.Signal[bool]
+	rcFrame        *ui.Signal[*ui.Bitmap]
+	rcStats        *ui.Signal[remote.ClientStats]
+	rcErrorMsg     *ui.Signal[string]
 
 	// Logto account configuration & state layer (OIDC PKCE wired later)
 	authState      *ui.Signal[string]
@@ -165,10 +174,6 @@ func NewWithOptions(opts Options) *App {
 	if cl == nil {
 		cl = cleaner.New()
 	}
-	rb := opts.Remote
-	if rb == nil {
-		rb = remote.New()
-	}
 	ap := opts.Auth
 	if ap == nil {
 		ap = auth.NewLogtoStub()
@@ -178,16 +183,13 @@ func NewWithOptions(opts Options) *App {
 		collect = sysinfo.Collect
 	}
 	info := collect()
-	det := rb.Detect("")
-	initTurn := string(remote.TurnOff)
-	if det.Settings.HasConfig && det.Settings.TurnMode != "" {
-		initTurn = string(det.Settings.TurnMode)
-	}
+	initPwd, _ := remote.GeneratePassword()
 	authCfg := ap.Config()
 
 	a := &App{
 		cleaner:        cl,
-		remoteBackend:  rb,
+		remoteHost:     remote.NewHost(),
+		remoteClient:   remote.NewClient(),
 		authProvider:   ap,
 		collectInfo:    collect,
 		winActions:     opts.Window,
@@ -211,19 +213,27 @@ func NewWithOptions(opts Options) *App {
 		freezeMode:        ui.NewSignal("thawed"),
 		freezeSysEnabled:  ui.NewSignal(true),
 		freezeDataEnabled: ui.NewSignal(false),
-		remoteTab:         ui.NewSignal("IP 直连"),
-		remoteCustomPath:  ui.NewSignal(""),
-		remoteDet:         ui.NewSignal(det),
-		remoteStatus:      ui.NewSignal(remote.DeviceStatus{}),
-		remoteStatusOK:    ui.NewSignal(false),
-		remotePeerAddr:    ui.NewSignal(""),
-		remotePeerResult:  ui.NewSignal(""),
-		remoteNewPwd:      ui.NewSignal(""),
-		remoteServerInput: ui.NewSignal(""),
-		remoteTurnMode:    ui.NewSignal(initTurn),
-		remoteRefreshing:  ui.NewSignal(false),
-		remoteHeadless:    ui.NewSignal(false),
-		remoteServiceMsg:  ui.NewSignal(""),
+		rcTab:          ui.NewSignal("发起远控"),
+		rcHostRunning:  ui.NewSignal(false),
+		rcHostAddr:     ui.NewSignal(""),
+		rcHostPort:     ui.NewSignal("52888"),
+		rcHostPassword: ui.NewSignal(initPwd),
+		rcHostShowPwd:  ui.NewSignal(true),
+		rcHostFP:       ui.NewSignal(""),
+		rcHostAllowCtl: ui.NewSignal(true),
+		rcHostPeer:     ui.NewSignal(""),
+		rcHostFrames:   ui.NewSignal(uint64(0)),
+		rcHostFPS:      ui.NewSignal(18.0),
+		rcHostQuality:  ui.NewSignal(72.0),
+		rcTargetAddr:   ui.NewSignal(""),
+		rcTargetPwd:    ui.NewSignal(""),
+		rcTargetFP:     ui.NewSignal(""),
+		rcConnecting:   ui.NewSignal(false),
+		rcConnected:    ui.NewSignal(false),
+		rcSendControl:  ui.NewSignal(true),
+		rcFrame:        ui.NewSignal[*ui.Bitmap](nil),
+		rcStats:        ui.NewSignal(remote.ClientStats{}),
+		rcErrorMsg:     ui.NewSignal(""),
 		authState:         ui.NewSignal(string(ap.State())),
 		logtoEndpoint:     ui.NewSignal(authCfg.Endpoint),
 		logtoAppID:        ui.NewSignal(authCfg.AppID),
@@ -1077,201 +1087,180 @@ func (a *App) ApplySound() {
 	sound.SetVolume(a.soundVolume.Peek() / 100)
 }
 
-// DetectRemote rescans sidecar, install directories, and PATH for CrossDesk.
-func (a *App) DetectRemote(notify bool) {
-	det := a.remoteBackend.Detect(a.remoteCustomPath.Peek())
-	a.remoteDet.Set(det)
-	if det.Settings.HasConfig && det.Settings.TurnMode != "" {
-		a.remoteTurnMode.Set(string(det.Settings.TurnMode))
-	}
-	if !notify {
+// ToggleRemoteHost starts or stops the built-in QUIC direct remote desktop server.
+func (a *App) ToggleRemoteHost() {
+	if a.rcHostRunning.Peek() {
+		a.StopRemoteHost()
 		return
 	}
-	if det.Found {
-		a.showNotice(LogOK, "已检测到 CrossDesk："+det.BinaryPath)
-	} else {
-		a.showNotice(LogWarn, "未检测到 CrossDesk，请将程序放入 sidecar/crossdesk 或填写路径")
+	a.StartRemoteHost()
+}
+
+// StartRemoteHost starts listening on the configured UDP/QUIC port (no relay server).
+func (a *App) StartRemoteHost() {
+	port := strings.TrimSpace(a.rcHostPort.Peek())
+	if port == "" {
+		port = "52888"
+		a.rcHostPort.Set(port)
 	}
-}
-
-// RefreshRemoteStatus queries CrossDesk --device-status (and Windows service ping) off the UI thread.
-func (a *App) RefreshRemoteStatus() {
-	det := a.remoteDet.Peek()
-	if !det.Found {
-		a.remoteStatusOK.Set(false)
-		a.showNotice(LogWarn, "未检测到 CrossDesk，无法查询设备状态")
-		return
+	listenAddr := ":" + port
+	if strings.Contains(port, ":") {
+		listenAddr = port
 	}
-	a.remoteRefreshing.Set(true)
-	bin := det.BinaryPath
-	svc := det.ServicePath
-	go func() {
-		ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
-		defer cancel()
-		st, err := a.remoteBackend.QueryStatus(ctx, bin)
-		var svcMsg string
-		if svc != "" {
-			if ss, sErr := a.remoteBackend.QueryService(ctx, svc); sErr == nil {
-				if ss.Responds {
-					svcMsg = "Windows 后台服务：响应正常"
-				} else if ss.Error != "" {
-					svcMsg = "Windows 后台服务：" + ss.Error
-				}
-			}
-		}
-		a.post(func() {
-			a.remoteRefreshing.Set(false)
-			if svcMsg != "" {
-				a.remoteServiceMsg.Set(svcMsg)
-			}
-			if err != nil {
-				a.remoteStatusOK.Set(false)
-				a.showNotice(LogWarn, err.Error())
-				return
-			}
-			a.remoteStatus.Set(st)
-			a.remoteStatusOK.Set(true)
-			if st.TurnMode != "" {
-				a.remoteTurnMode.Set(string(st.TurnMode))
-			}
-			a.appendLog("远控", LogInfo, a.hostInfo.Peek().Hostname, "已刷新 CrossDesk 设备状态")
-		})
-	}()
-}
-
-// DisableRemoteRelay enforces TURN off (no-relay policy) on the detected CrossDesk host.
-func (a *App) DisableRemoteRelay() {
-	a.remoteTurnMode.Set(string(remote.TurnOff))
-	a.ApplyRemoteTurnMode(string(remote.TurnOff))
-}
-
-// ApplyRemoteTurnMode runs `crossdesk --device-set-turn <mode>`.
-func (a *App) ApplyRemoteTurnMode(mode string) {
-	det := a.remoteDet.Peek()
-	if !det.Found {
-		a.showNotice(LogWarn, "未检测到 CrossDesk；已记录默认无中转偏好（off）")
-		return
-	}
-	bin := det.BinaryPath
-	go func() {
-		ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
-		defer cancel()
-		err := a.remoteBackend.SetTurnMode(ctx, bin, remote.TurnMode(mode))
-		a.post(func() {
-			if err != nil {
-				a.showNotice(LogErr, err.Error())
-				return
-			}
-			a.remoteTurnMode.Set(mode)
-			if a.remoteStatusOK.Peek() {
-				cur := a.remoteStatus.Peek()
-				cur.TurnMode = remote.TurnMode(mode)
-				a.remoteStatus.Set(cur)
-			}
-			msg := "已更新中继策略为：" + mode
-			if mode == string(remote.TurnOff) {
-				msg = "已关闭中继（TURN: off），仅允许直连"
-			}
-			a.appendLog("远控", LogOK, a.hostInfo.Peek().Hostname, msg)
-			a.showNotice(LogOK, msg)
-		})
-	}()
-}
-
-// ApplyRemoteServer updates CrossDesk's signaling endpoint or restores public mode.
-func (a *App) ApplyRemoteServer() {
-	norm, err := remote.ValidateServerEndpoint(a.remoteServerInput.Peek())
+	info, err := a.remoteHost.Start(remote.HostOptions{
+		Addr:         listenAddr,
+		Password:     a.rcHostPassword.Peek(),
+		FPS:          int(a.rcHostFPS.Peek()),
+		JPEGQuality:  int(a.rcHostQuality.Peek()),
+		MaxWidth:     1280,
+		AllowControl: a.rcHostAllowCtl.Peek(),
+		OnEvent: func(msg string) {
+			a.post(func() {
+				hi := a.remoteHost.Info()
+				a.rcHostPeer.Set(hi.PeerAddr)
+				a.rcHostFrames.Set(hi.FramesSent)
+				a.appendLog("远控", LogInfo, a.hostInfo.Peek().Hostname, msg)
+				a.showNotice(LogInfo, msg)
+			})
+		},
+	})
 	if err != nil {
+		a.rcErrorMsg.Set(err.Error())
 		a.showNotice(LogWarn, err.Error())
 		return
 	}
-	det := a.remoteDet.Peek()
-	if !det.Found {
-		a.showNotice(LogWarn, "未检测到 CrossDesk，请先放置 sidecar 程序")
-		return
-	}
-	bin := det.BinaryPath
-	go func() {
-		ctx, cancel := context.WithTimeout(context.Background(), 8*time.Second)
-		defer cancel()
-		err := a.remoteBackend.SetServer(ctx, bin, norm)
-		a.post(func() {
-			if err != nil {
-				a.showNotice(LogErr, err.Error())
-				return
-			}
-			a.appendLog("远控", LogOK, a.hostInfo.Peek().Hostname, "已切换 CrossDesk 信令服务器："+norm)
-			a.showNotice(LogOK, "已切换信令服务器："+norm)
-		})
-	}()
+	a.rcErrorMsg.Set("")
+	a.rcHostRunning.Set(true)
+	a.rcHostAddr.Set(info.ListenAddr)
+	a.rcHostPassword.Set(info.Password)
+	a.rcHostFP.Set(info.Fingerprint)
+	a.rcHostPeer.Set("")
+	a.appendLog("远控", LogOK, a.hostInfo.Peek().Hostname, "已开启内置 QUIC 直连被控服务（端口 "+port+"，无中转）")
+	a.showNotice(LogOK, "已开启本机远控服务，等待直连")
 }
 
-// GenerateRemotePassword fills a cryptographically random 6-char alphanumeric password.
-func (a *App) GenerateRemotePassword() {
+// StopRemoteHost closes the built-in listener and any active viewer session.
+func (a *App) StopRemoteHost() {
+	a.remoteHost.Stop()
+	a.rcHostRunning.Set(false)
+	a.rcHostAddr.Set("")
+	a.rcHostPeer.Set("")
+	a.appendLog("远控", LogInfo, a.hostInfo.Peek().Hostname, "已停止内置远控服务")
+	a.showNotice(LogInfo, "已停止本机远控服务")
+}
+
+// RotateRemotePassword generates a new 6-char access code and applies it to the running host.
+func (a *App) RotateRemotePassword() {
 	pwd, err := remote.GeneratePassword()
 	if err != nil {
 		a.showNotice(LogErr, err.Error())
 		return
 	}
-	a.remoteNewPwd.Set(pwd)
-	a.showNotice(LogInfo, "已生成 6 位随机连接密码，点击“写入密码”生效")
+	a.rcHostPassword.Set(pwd)
+	if a.rcHostRunning.Peek() {
+		if err := a.remoteHost.SetPassword(pwd); err != nil {
+			a.showNotice(LogErr, err.Error())
+			return
+		}
+	}
+	a.showNotice(LogInfo, "已刷新本机访问验证码")
 }
 
-// ApplyRemotePassword sends the 6-char ID password to CrossDesk over stdin without logging it.
-func (a *App) ApplyRemotePassword() {
-	pwd := a.remoteNewPwd.Peek()
-	if err := remote.ValidateConnectionPassword(pwd); err != nil {
+// SetRemoteAllowControl toggles incoming mouse/keyboard injection live.
+func (a *App) SetRemoteAllowControl() {
+	a.remoteHost.SetAllowControl(a.rcHostAllowCtl.Peek())
+}
+
+// ConnectRemote dials another LanDevices host directly over QUIC + TLS 1.3 (no relay).
+func (a *App) ConnectRemote() {
+	addr := strings.TrimSpace(a.rcTargetAddr.Peek())
+	pwd := strings.TrimSpace(a.rcTargetPwd.Peek())
+	fp := strings.TrimSpace(a.rcTargetFP.Peek())
+	norm, _, _, err := remote.ValidateDirectAddress(addr)
+	if err != nil {
+		a.rcErrorMsg.Set(err.Error())
 		a.showNotice(LogWarn, err.Error())
 		return
 	}
-	det := a.remoteDet.Peek()
-	if !det.Found {
-		a.showNotice(LogWarn, "未检测到 CrossDesk，请先放置 sidecar 程序")
+	if err := remote.ValidateConnectionPassword(pwd); err != nil {
+		a.rcErrorMsg.Set(err.Error())
+		a.showNotice(LogWarn, err.Error())
 		return
 	}
-	bin := det.BinaryPath
+
+	a.rcTargetAddr.Set(norm)
+	a.rcErrorMsg.Set("")
+	a.rcConnecting.Set(true)
+	hostName := a.hostInfo.Peek().Hostname
+
 	go func() {
-		ctx, cancel := context.WithTimeout(context.Background(), 8*time.Second)
+		ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 		defer cancel()
-		err := a.remoteBackend.SetPassword(ctx, bin, pwd)
+		stats, cErr := a.remoteClient.Connect(ctx, norm, pwd, fp, hostName, remote.ClientCallbacks{
+			OnFrame: func(img *image.RGBA) {
+				a.post(func() {
+					a.rcFrame.Set(ui.NewBitmap(img))
+				})
+			},
+			OnStats: func(st remote.ClientStats) {
+				a.post(func() {
+					a.rcStats.Set(st)
+				})
+			},
+			OnDisconnect: func(dErr error) {
+				a.post(func() {
+					a.rcConnected.Set(false)
+					a.rcConnecting.Set(false)
+					a.rcFrame.Set(nil)
+					msg := "远程会话已断开"
+					if dErr != nil {
+						msg = "远程会话已断开：" + dErr.Error()
+					}
+					a.rcErrorMsg.Set(msg)
+					a.showNotice(LogInfo, "远程会话已断开")
+				})
+			},
+		})
 		a.post(func() {
-			if err != nil {
-				a.showNotice(LogErr, err.Error())
+			a.rcConnecting.Set(false)
+			if cErr != nil {
+				a.rcConnected.Set(false)
+				a.rcErrorMsg.Set(cErr.Error())
+				a.showNotice(LogErr, cErr.Error())
 				return
 			}
-			a.remoteNewPwd.Set("")
-			a.appendLog("远控", LogOK, a.hostInfo.Peek().Hostname, "已通过标准输入更新 CrossDesk ID 连接密码")
-			a.showNotice(LogOK, "已更新 ID 连接密码")
+			a.rcStats.Set(stats)
+			a.rcConnected.Set(true)
+			a.rcTargetFP.Set(stats.PeerFingerprint)
+			a.appendLog("远控", LogOK, norm, "已建立内置 QUIC 直连远控会话")
+			a.showNotice(LogOK, "已连接 "+stats.HostName+"（"+norm+"）")
 		})
 	}()
 }
 
-// ValidateRemotePeer checks and normalizes a Direct IP target (defaults to port 52888).
-func (a *App) ValidateRemotePeer() {
-	norm, _, _, err := remote.ValidateDirectAddress(a.remotePeerAddr.Peek())
-	if err != nil {
-		a.remotePeerResult.Set("格式错误：" + err.Error())
-		a.showNotice(LogWarn, err.Error())
-		return
-	}
-	a.remotePeerAddr.Set(norm)
-	a.remotePeerResult.Set("地址有效（无中转直连）：" + norm + " · 请在 CrossDesk 中输入目标 6 位 IP 密码连接")
-	a.showNotice(LogOK, "直连地址校验通过："+norm)
+// DisconnectRemote closes the active in-app remote viewing session.
+func (a *App) DisconnectRemote() {
+	a.remoteClient.Disconnect()
+	a.rcConnected.Set(false)
+	a.rcConnecting.Set(false)
+	a.rcFrame.Set(nil)
+	a.showNotice(LogInfo, "已断开远程连接")
 }
 
-// LaunchRemoteHost starts the external CrossDesk sidecar process if installed.
-func (a *App) LaunchRemoteHost() {
-	det := a.remoteDet.Peek()
-	if !det.Found {
-		a.showNotice(LogWarn, "未检测到 CrossDesk，请先放置于 sidecar/crossdesk 或填写自定义路径")
+// SendRemoteInput forwards a normalized pointer/keyboard event when remote control is enabled.
+func (a *App) SendRemoteInput(ev remote.InputEvent) {
+	if !a.rcConnected.Peek() || !a.rcSendControl.Peek() {
 		return
 	}
-	if err := a.remoteBackend.LaunchHost(det.BinaryPath, a.remoteHeadless.Peek()); err != nil {
-		a.showNotice(LogErr, err.Error())
-		return
-	}
-	a.appendLog("远控", LogOK, a.hostInfo.Peek().Hostname, "已启动 CrossDesk 独立进程")
-	a.showNotice(LogOK, "已启动 CrossDesk")
+	go func() {
+		_ = a.remoteClient.SendInput(ev)
+	}()
+}
+
+// ShutdownRemote releases active QUIC host and client resources on app exit.
+func (a *App) ShutdownRemote() {
+	a.remoteClient.Disconnect()
+	a.remoteHost.Stop()
 }
 
 // ApplyLogtoConfig validates and stores Logto OIDC settings inside the account provider interface.

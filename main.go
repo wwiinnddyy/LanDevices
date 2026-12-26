@@ -10,6 +10,7 @@ import (
 
 func main() {
 	console := app.New()
+	defer console.ShutdownRemote()
 	mygo.App.WhenReady(func() {
 		w := mygo.NewWindow(mygo.WindowOptions{
 			Title:             "阑山设备",
