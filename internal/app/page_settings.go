@@ -92,6 +92,7 @@ func (a *App) settingsPage() {
 
 		floatCard().Style(fillW).Children(func() {
 			kit.CardHead("info", "关于阑山设备客户端", func() {
+				button.Ghost("软件与更新", func() { a.activePage.Set(PageUpdates) })
 				button.CopyButton("复制环境信息", func() string {
 					d := a.hostInfo.Get()
 					return fmt.Sprintf("LanDevices 0.1.0 | %s | %s | %s", d.Hostname, d.PlatformName, d.GoVersion)

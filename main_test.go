@@ -144,6 +144,40 @@ func TestLanDevicesClientFlows(t *testing.T) {
 	tt.Advance(2 * time.Second)
 	assertClean(t, tt, "overview")
 
+	// Antivirus UI preview page.
+	if err := tt.Click("病毒查杀"); err != nil {
+		t.Fatalf("nav antivirus: %v", err)
+	}
+	tt.Frame()
+	if !tt.HasText("界面预览 · 待接后端") {
+		t.Fatalf("antivirus preview missing badge; texts=%q", tt.Texts())
+	}
+	if err := tt.Click("快速扫描"); err != nil {
+		t.Fatalf("click av preview scan: %v", err)
+	}
+	tt.Advance(2 * time.Second)
+	if !tt.HasText("扫描完成，未发现威胁") {
+		t.Errorf("expected av preview scan completion; texts=%q", tt.Texts())
+	}
+	assertClean(t, tt, "antivirus")
+
+	// Freeze / Restore UI preview page.
+	if err := tt.Click("冰点还原"); err != nil {
+		t.Fatalf("nav freeze: %v", err)
+	}
+	tt.Frame()
+	if !tt.HasText("冰点还原 · 已解冻") {
+		t.Fatalf("freeze page missing initial state; texts=%q", tt.Texts())
+	}
+	if err := tt.Click("开启冻结"); err != nil {
+		t.Fatalf("click freeze toggle: %v", err)
+	}
+	tt.Frame()
+	if !tt.HasText("系统已冻结（演示状态）") {
+		t.Errorf("expected frozen preview state; texts=%q", tt.Texts())
+	}
+	assertClean(t, tt, "freeze")
+
 	// Cleaner page real scan & clean on isolated temp dir.
 	if err := tt.Click("垃圾清理"); err != nil {
 		t.Fatalf("nav cleaner: %v", err)
@@ -202,7 +236,7 @@ func TestLanDevicesClientFlows(t *testing.T) {
 	assertClean(t, tt, "device")
 
 	// Protection page.
-	if err := tt.Click("防护中心"); err != nil {
+	if err := tt.Click("防护"); err != nil {
 		t.Fatalf("nav policies: %v", err)
 	}
 	tt.Frame()
@@ -212,9 +246,28 @@ func TestLanDevicesClientFlows(t *testing.T) {
 	tt.Frame()
 	assertClean(t, tt, "policies")
 
-	// Updates page.
+	// Logs page.
+	if err := tt.Click("日志"); err != nil {
+		t.Fatalf("nav logs: %v", err)
+	}
+	tt.Frame()
+	if !tt.HasText("本机操作与清理日志") {
+		t.Errorf("logs page missing heading; texts=%q", tt.Texts())
+	}
+	assertClean(t, tt, "logs")
+
+	// Settings page and updates entry.
+	if err := tt.Click("设置"); err != nil {
+		t.Fatalf("nav settings: %v", err)
+	}
+	tt.Frame()
+	if !tt.HasText("集控服务端接入（客户端预留）") {
+		t.Errorf("settings page missing enrollment section; texts=%q", tt.Texts())
+	}
+	assertClean(t, tt, "settings")
+
 	if err := tt.Click("软件与更新"); err != nil {
-		t.Fatalf("nav updates: %v", err)
+		t.Fatalf("nav updates from settings: %v", err)
 	}
 	tt.Frame()
 	if err := tt.Click("全部更新"); err != nil {
@@ -225,24 +278,4 @@ func TestLanDevicesClientFlows(t *testing.T) {
 		t.Errorf("expected updates completed; texts=%q", tt.Texts())
 	}
 	assertClean(t, tt, "updates")
-
-	// Logs page.
-	if err := tt.Click("操作日志"); err != nil {
-		t.Fatalf("nav logs: %v", err)
-	}
-	tt.Frame()
-	if !tt.HasText("本机操作与清理日志") {
-		t.Errorf("logs page missing heading; texts=%q", tt.Texts())
-	}
-	assertClean(t, tt, "logs")
-
-	// Settings page.
-	if err := tt.Click("系统设置"); err != nil {
-		t.Fatalf("nav settings: %v", err)
-	}
-	tt.Frame()
-	if !tt.HasText("集控服务端接入（客户端预留）") {
-		t.Errorf("settings page missing enrollment section; texts=%q", tt.Texts())
-	}
-	assertClean(t, tt, "settings")
 }

@@ -19,12 +19,13 @@ type tabItem struct {
 
 var navItems = []tabItem{
 	{ID: PageOverview, Label: "安全体检", Icon: "shield-check"},
+	{ID: PageAntivirus, Label: "病毒查杀", Icon: "scan-search"},
 	{ID: PageCleaner, Label: "垃圾清理", Icon: "trash-2"},
+	{ID: PageFreeze, Label: "冰点还原", Icon: "snowflake"},
 	{ID: PageDevice, Label: "本机信息", Icon: "laptop"},
-	{ID: PagePolicies, Label: "防护中心", Icon: "sliders-horizontal"},
-	{ID: PageUpdates, Label: "软件与更新", Icon: "package"},
-	{ID: PageLogs, Label: "操作日志", Icon: "file-text"},
-	{ID: PageSettings, Label: "系统设置", Icon: "settings"},
+	{ID: PagePolicies, Label: "防护", Icon: "sliders-horizontal"},
+	{ID: PageLogs, Label: "日志", Icon: "file-text"},
+	{ID: PageSettings, Label: "设置", Icon: "settings"},
 }
 
 var (
@@ -64,8 +65,12 @@ func (a *App) View() {
 						wrap := ui.Column().BaseStyle(colBase).Style(fillW)
 						kit.Arrive(wrap, kit.From{Y: 8, Fade: 1}, 0).Children(func() {
 							switch page {
+							case PageAntivirus:
+								a.antivirusPage()
 							case PageCleaner:
 								a.cleanerPage()
+							case PageFreeze:
+								a.freezePage()
 							case PageDevice:
 								a.devicePage()
 							case PagePolicies:
@@ -188,7 +193,7 @@ func (a *App) floatingBottomDock(pillLook s.Attr) {
 					ui.Show(on, func() {
 						ui.Box().Style(cover, slide, s.Radius(999), s.Background(s.Palette.Accent.Alpha(0.14)))
 					})
-					ui.Box().BaseStyle(rowBase, s.Gap(6), s.Padding(8, 14)).Children(func() {
+					ui.Box().BaseStyle(rowBase, s.Gap(5), s.Padding(8, 12)).Children(func() {
 						ui.Icon(icon.Must(it.Icon)).Style(iconSm)
 						ui.Text(it.Label).Style(s.FontSize(kit.Rem(0.86)), s.FontWeight(func() s.Weight {
 							if on() {

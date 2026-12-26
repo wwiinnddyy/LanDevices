@@ -139,15 +139,16 @@ func (a *App) overviewSummaryCards() {
 			a.activePage.Set(PageDevice)
 		}))
 
-		arrive(kpiCard("shield-check", "防护状态", func() string {
-			return fmt.Sprintf("%d/%d 开启", a.enabledPolicies.Get(), len(a.policies.Get()))
-		}, func() string {
-			if a.policiesDirty.Get() {
-				return "有未保存的本地更改"
+		arrive(kpiCard("scan-search", "病毒查杀", func() string {
+			if a.avPhase.Get() == "clean" {
+				return "未发现威胁"
 			}
-			return "杀毒引擎待选型接入"
+			return "待查杀"
+		}, func() string {
+			engineName, _ := avEngineMeta()
+			return engineName + " · 预览"
 		}, s.Palette.Success).OnClick(func() {
-			a.activePage.Set(PagePolicies)
+			a.activePage.Set(PageAntivirus)
 		}))
 	})
 }

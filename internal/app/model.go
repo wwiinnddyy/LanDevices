@@ -7,13 +7,15 @@ import (
 
 // Nav pages for the local endpoint client.
 const (
-	PageOverview = "overview"
-	PageCleaner  = "cleaner"
-	PageDevice   = "device"
-	PagePolicies = "policies"
-	PageUpdates  = "updates"
-	PageLogs     = "logs"
-	PageSettings = "settings"
+	PageOverview  = "overview"
+	PageAntivirus = "antivirus"
+	PageCleaner   = "cleaner"
+	PageFreeze    = "freeze"
+	PageDevice    = "device"
+	PagePolicies  = "policies"
+	PageUpdates   = "updates"
+	PageLogs      = "logs"
+	PageSettings  = "settings"
 )
 
 // CheckStatus represents the state of a local health check item.

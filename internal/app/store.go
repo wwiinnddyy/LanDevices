@@ -58,6 +58,20 @@ type App struct {
 	cleanLastSkip    *ui.Signal[int]
 	cancelCleanOp    context.CancelFunc
 
+	// Antivirus UI preview state (no backend wired yet)
+	avPhase    *ui.Signal[string] // "idle", "scanning", "clean"
+	avProgress *ui.Signal[float64]
+	avStage    *ui.Signal[string]
+	avLastScan *ui.Signal[string]
+	avScanned  *ui.Signal[int]
+	avTab      *ui.Signal[string]
+	cancelAV   func()
+
+	// Freeze / Restore UI preview state (no backend wired yet)
+	freezeMode        *ui.Signal[string] // "thawed", "frozen", "once"
+	freezeSysEnabled  *ui.Signal[bool]
+	freezeDataEnabled *ui.Signal[bool]
+
 	// Dialog & refresh indicators
 	clearLogsConfirm *ui.Signal[bool]
 	refreshingInfo   *ui.Signal[bool]
@@ -142,8 +156,17 @@ func NewWithOptions(opts Options) *App {
 		cleanProgress:    ui.NewSignal(0.0),
 		cleanStage:       ui.NewSignal(""),
 		cleanFilter:      ui.NewSignal("全部"),
-		cleanConfirmOpen: ui.NewSignal(false),
-		cleanLastFreed:   ui.NewSignal(int64(0)),
+		cleanConfirmOpen:  ui.NewSignal(false),
+		avPhase:           ui.NewSignal("idle"),
+		avProgress:        ui.NewSignal(0.0),
+		avStage:           ui.NewSignal(""),
+		avLastScan:        ui.NewSignal(""),
+		avScanned:         ui.NewSignal(0),
+		avTab:             ui.NewSignal("扫描记录"),
+		freezeMode:        ui.NewSignal("thawed"),
+		freezeSysEnabled:  ui.NewSignal(true),
+		freezeDataEnabled: ui.NewSignal(false),
+		cleanLastFreed:    ui.NewSignal(int64(0)),
 		cleanLastFiles:   ui.NewSignal(0),
 		cleanLastSkip:    ui.NewSignal(0),
 		clearLogsConfirm: ui.NewSignal(false),
@@ -874,6 +897,72 @@ func (a *App) InstallAllUpdates() {
 	}
 	if started > 0 {
 		a.showNotice(LogInfo, fmt.Sprintf("正在模拟安装 %d 项更新", started))
+	}
+}
+
+func (a *App) StartAVPreviewScan(mode string) {
+	if a.avPhase.Peek() == "scanning" {
+		if a.cancelAV != nil {
+			a.cancelAV()
+			a.cancelAV = nil
+		}
+		a.avPhase.Set("idle")
+		a.avStage.Set("")
+		a.showNotice(LogInfo, "已停止查杀演示")
+		return
+	}
+	a.avTab.Set("扫描记录")
+	a.avPhase.Set("scanning")
+	a.avProgress.Set(0.1)
+	stages := []string{
+		"正在模拟校验系统启动项…",
+		"正在模拟扫描临时与下载目录…",
+		"正在模拟比对特征规则库…",
+		"正在模拟汇总查杀结果…",
+	}
+	a.avStage.Set(mode + "：" + stages[0])
+	idx := 1
+	var step func()
+	step = func() {
+		if a.avPhase.Peek() != "scanning" {
+			return
+		}
+		if idx >= len(stages) {
+			a.avPhase.Set("clean")
+			a.avProgress.Set(1)
+			a.avScanned.Set(1280)
+			if mode == "全盘扫描" {
+				a.avScanned.Set(24680)
+			}
+			a.avLastScan.Set(time.Now().Format("15:04"))
+			a.cancelAV = nil
+			a.showNotice(LogOK, mode+"演示完成：未发现威胁（未连接真实引擎）")
+			return
+		}
+		a.avStage.Set(mode + "：" + stages[idx])
+		a.avProgress.Set(float64(idx+1) / float64(len(stages)+1))
+		idx++
+		if a.ctx != nil {
+			a.cancelAV = a.ctx.After(220*time.Millisecond, step)
+		}
+	}
+	if a.ctx != nil {
+		a.cancelAV = a.ctx.After(220*time.Millisecond, step)
+	} else {
+		idx = len(stages)
+		step()
+	}
+}
+
+func (a *App) SetFreezeMode(mode string) {
+	a.freezeMode.Set(mode)
+	switch mode {
+	case "frozen":
+		a.showNotice(LogInfo, "已切换为「重启即还原」预览状态（待移植真实还原后端）")
+	case "once":
+		a.showNotice(LogInfo, "已切换为「下次重启解冻」预览状态（待移植真实还原后端）")
+	default:
+		a.showNotice(LogInfo, "已切换为「持续解冻」预览状态（待移植真实还原后端）")
 	}
 }
 

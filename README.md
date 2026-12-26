@@ -1,20 +1,26 @@
 # 阑山设备 (LanDevices) 客户端
 
-基于 [MyGo](https://github.com/egoist/mygo) 原生 UI 与 [CrychicUI](https://github.com/ELY-Open-Source/CrychicUI) 组件库开发的跨平台设备管理客户端（类似系统管家 / 安全卫士，纯 Go、无 WebView / 无 CGO），并预留后续接入集控服务端的能力。
+基于 [MyGo](https://github.com/egoist/mygo) 原生 UI 与 [CrychicUI](https://github.com/ELY-Open-Source/CrychicUI) 组件库开发的设备管理客户端（纯 Go，无 WebView / 无 CGO）。采用统一前端界面 + 分平台后端实现与打包策略。
 
-## 目录结构
+## 当前已实现后端
 
-- `internal/cleaner/`：跨平台垃圾清理后端（`cleaner_windows.go`、`cleaner_darwin.go`、`cleaner_linux.go`、`cleaner_other.go`、`uid_unix.go` / `uid_other.go`）
-  - 安全策略：不跟随符号链接、拒绝操作文件系统根目录与用户主目录根、仅清理扫描命中的文件并移除空子目录、临时目录默认跳过 1 小时内活跃文件、Linux `/tmp` 仅处理当前 UID 所属文件
-  - 开发缓存与回收站 / 废纸篓默认不勾选
-- `internal/sysinfo/`：跨平台本机硬件与资源信息采集后端（Windows / Linux / macOS 分平台适配）
-- `internal/app/`：客户端桌面 UI（安全体检、垃圾清理、本机信息、防护中心、软件与更新、操作日志、系统设置）
+- `internal/cleaner/`：分平台垃圾清理后端（`cleaner_windows.go`、`cleaner_darwin.go`、`cleaner_linux.go`、`cleaner_other.go`）
+- `internal/sysinfo/`：分平台本机硬件与存储空间采集后端
 
-## 环境要求
+## 规划中的平台独立后端（当前仅完成界面预览）
 
-- Go 1.27.3+（无 CGO 依赖）
-- MyGo `v1.0.0-beta.15`
-- CrychicUI `v1.1.1`
+- **病毒查杀**（`page_antivirus.go`）：
+  - Windows：计划接入系统原生 **Microsoft Defender**
+  - Linux：计划内置 Zig 编写的 **`zav`**（`zig-utils/zig-anti-virus`），不引入 Rust
+- **冰点还原**（`page_freeze.go`）：
+  - 当前仅做界面与状态预览，待后续从私有仓库移植 Windows（UWF / 差分还原）与 Linux（`overlayfs` / 快照回滚）各自独立实现
+
+## 界面与视觉
+
+- 主题：黑白灰 + 天蓝色（`#0284C7` / `#38BDF8`），跟随日夜切换
+- 背景：纯 Go `ui.Painter` 绘制的大尺度斜切折面几何背景（[backdrop.go](internal/app/backdrop.go)）
+- 窗口：自绘一体化顶部标题栏控制按钮 + 底部悬浮胶囊 Dock
+- 图标：透明底双峰山脉 × 天蓝对勾（[resources/icon.svg](resources/icon.svg)）
 
 ## 常用命令
 
@@ -25,7 +31,7 @@ go tool mygo dev
 # 运行静态检查与测试
 go vet ./... && go tool mygo vet ./... && go test ./...
 
-# 跨平台编译校验
+# 跨平台静态校验
 GOOS=linux GOARCH=amd64 go vet ./...
 GOOS=darwin GOARCH=arm64 go vet ./...
 
