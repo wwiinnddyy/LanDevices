@@ -45,6 +45,7 @@ func drawArchitecturalBackdrop(p *ui.Painter, r ui.Rect) {
 		return
 	}
 	dark := p.Theme().Dark
+	accent := p.Theme().Accent
 
 	// Base gradient canvas.
 	var bgFrom, bgTo s.Color
@@ -54,23 +55,23 @@ func drawArchitecturalBackdrop(p *ui.Painter, r ui.Rect) {
 	if dark {
 		bgFrom = s.Hex("#090B0F")
 		bgTo = s.Hex("#11151D")
-		skyFrom = s.RGBA(56, 189, 248, 0.16)
-		skyTo = s.RGBA(56, 189, 248, 0.02)
-		skyEdge = s.RGBA(56, 189, 248, 0.18)
+		skyFrom = accent.Alpha(0.18)
+		skyTo = accent.Alpha(0.02)
+		skyEdge = accent.Alpha(0.20)
 		planeLight = s.RGBA(22, 27, 36, 0.86)
 		planeSlate = s.RGBA(19, 25, 34, 0.88)
 		planeBorder = s.RGBA(255, 255, 255, 0.06)
-		hairline = s.RGBA(56, 189, 248, 0.15)
+		hairline = accent.Alpha(0.16)
 	} else {
 		bgFrom = s.Hex("#F9FAFC")
 		bgTo = s.Hex("#EDF2F7")
-		skyFrom = s.RGBA(14, 165, 233, 0.19)
-		skyTo = s.RGBA(14, 165, 233, 0.03)
-		skyEdge = s.RGBA(14, 165, 233, 0.16)
+		skyFrom = accent.Alpha(0.18)
+		skyTo = accent.Alpha(0.03)
+		skyEdge = accent.Alpha(0.17)
 		planeLight = s.RGBA(255, 255, 255, 0.68)
 		planeSlate = s.RGBA(226, 236, 245, 0.72)
 		planeBorder = s.RGBA(15, 23, 42, 0.05)
-		hairline = s.RGBA(14, 165, 233, 0.11)
+		hairline = accent.Alpha(0.12)
 	}
 
 	p.Clip(r, 0, func() {

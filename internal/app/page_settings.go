@@ -28,6 +28,86 @@ func (a *App) settingsPage() {
 					})
 				})
 
+				ui.Column().BaseStyle(colBase, s.Gap(10)).Style(fillW).Children(func() {
+					ui.Box().BaseStyle(rowBase, s.Justify(s.SpaceBetween)).Style(fillW).Children(func() {
+						ui.Column().BaseStyle(colBase, s.Gap(2)).Children(func() {
+							ui.Text("主题色").Style(bold, s.FontSize(kit.Rem(0.92)))
+							kit.Muted("内置多组配色，也可输入自定义色值实时切换。").Style(s.FontSize(kit.Rem(0.8)))
+						})
+						ui.DynamicOn(func() string {
+							return a.accentID.Get() + "|" + a.customAccentHex.Get()
+						}, func(_ string) {
+							curID := a.accentID.Peek()
+							if curID == "custom" {
+								kit.Chip("自定义 "+a.customAccentHex.Peek(), s.Palette.Accent)
+							} else {
+								kit.Chip(findAccentPreset(curID).Name, s.Palette.Accent)
+							}
+						})
+					})
+
+					ui.DynamicOn(func() string {
+						return a.accentID.Get() + "|" + a.customAccentHex.Get()
+					}, func(_ string) {
+						curID := a.accentID.Peek()
+						ui.Box().BaseStyle(rowBase, s.Gap(10), s.Wrap(true)).Style(fillW).Children(func() {
+							for _, preset := range accentPresets {
+								pid := preset.ID
+								pName := preset.Name
+								active := curID == pid
+								swatchCol := s.Hex(preset.LightHex)
+								borderCol := s.Palette.Border
+								bgCol := s.RGBA(0, 0, 0, 0)
+								if active {
+									borderCol = s.Palette.Accent
+									bgCol = s.Palette.Accent.Alpha(0.09)
+								}
+								ui.ButtonBase().Label("主题色："+pName).BaseStyle(rowBase, s.Gap(7), s.Padding(6, 11, 6, 7)).Style(
+									s.Radius(999),
+									s.BorderWidth(1),
+									s.BorderColor(borderCol),
+									s.Background(bgCol),
+									s.Hover(s.Background(s.Palette.SurfaceHover.Alpha(0.7))),
+								).OnClick(func() {
+									a.SelectAccentPreset(pid)
+								}).Children(func() {
+									ui.Box().BaseStyle(rowBase, s.Justify(s.Center), s.Size(18, 18), noShrink).Style(
+										s.Radius(999),
+										s.Background(swatchCol),
+										s.TextColor(s.Hex("#FFFFFF")),
+									).Children(func() {
+										if active {
+											ui.Icon(svgCheckMark).Style(s.Size(11, 11), noShrink)
+										}
+									})
+									ui.Text(pName).Style(s.FontSize(kit.Rem(0.82)), single)
+								})
+							}
+						})
+					})
+
+					ui.Box().BaseStyle(rowBase, s.Gap(10)).Style(fillW).Children(func() {
+						kit.Muted("自定义色值").Style(s.FontSize(kit.Rem(0.82)), noShrink)
+						ui.DynamicOn(a.accentInput.Get, func(raw string) {
+							bg := s.Palette.SurfaceHover
+							if _, r, g, b, err := normalizeHexColor(raw); err == nil {
+								bg = s.RGB(r, g, b)
+							}
+							ui.Box().BaseStyle(s.Size(20, 20), noShrink).Style(
+								s.Radius(999),
+								s.Background(bg),
+								s.BorderWidth(1),
+								s.BorderColor(s.Palette.BorderStrong),
+							)
+						})
+						ui.TextInput(a.accentInput).Placeholder("#2563EB").Label("自定义主题色值").Style(s.Width(132))
+						button.Outline("应用", a.ApplyCustomAccent)
+						ui.Show(func() bool { return a.accentID.Get() != defaultAccentID }, func() {
+							button.Ghost("恢复默认", func() { a.SelectAccentPreset(defaultAccentID) })
+						})
+					})
+				})
+
 				ui.Box().BaseStyle(rowBase, s.Gap(12)).Style(fillW).Children(func() {
 					ui.Column().BaseStyle(colBase, s.Gap(2)).Style(flexGrow).Children(func() {
 						ui.Text("交互音效").Style(bold, s.FontSize(kit.Rem(0.92)))

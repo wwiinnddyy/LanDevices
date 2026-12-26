@@ -165,6 +165,7 @@ func TestLanDevicesClientFlows(t *testing.T) {
 		}},
 		AgentConfigPath:   filepath.Join(tmp, "agent_config.json"),
 		RemoteHistoryPath: filepath.Join(tmp, "remote_history.json"),
+		PrefsPath:         filepath.Join(tmp, "ui_prefs.json"),
 		CollectInfo:       func() sysinfo.Info { return fakeInfo },
 		Window: app.WindowActions{
 			Minimize:       func() { minCalls++ },
@@ -418,9 +419,64 @@ func TestLanDevicesClientFlows(t *testing.T) {
 		t.Fatalf("nav settings: %v", err)
 	}
 	tt.Frame()
-	if !tt.HasText("灵方账号") || !tt.HasText("立即登录") || !tt.HasText("集控服务") {
-		t.Errorf("settings page missing account/enrollment sections; texts=%q", tt.Texts())
+	if !tt.HasText("灵方账号") || !tt.HasText("立即登录") || !tt.HasText("集控服务") || !tt.HasText("主题色") || !tt.HasText("深海蓝") {
+		t.Errorf("settings page missing account/enrollment/theme sections; texts=%q", tt.Texts())
 	}
+	if err := tt.Click("主题色：翡翠绿"); err != nil {
+		t.Fatalf("select emerald accent preset: %v", err)
+	}
+	tt.Frame()
+	if !tt.HasText("已切换主题色：翡翠绿") {
+		t.Errorf("expected emerald theme notice; texts=%q", tt.Texts())
+	}
+	// Verify custom hex validation, application, and persistence across restarts.
+	if err := tt.Click("自定义主题色值"); err != nil {
+		t.Fatalf("focus custom accent input: %v", err)
+	}
+	tt.Type("zzz")
+	if err := tt.Click("应用"); err != nil {
+		t.Fatalf("click apply invalid hex: %v", err)
+	}
+	tt.Frame()
+	if !tt.HasText("请输入 6 位十六进制色值") {
+		t.Errorf("expected invalid hex warning; texts=%q", tt.Texts())
+	}
+	// Re-focus input, replace text via SelectAll+Type, and apply valid hex #7C3AED.
+	if err := tt.Click("自定义主题色值"); err != nil {
+		t.Fatalf("refocus custom accent input: %v", err)
+	}
+	tt.Key(ui.Ctrl, ui.KeyA)
+	tt.Type("#7C3AED")
+	if err := tt.Click("应用"); err != nil {
+		t.Fatalf("click apply valid hex: %v", err)
+	}
+	tt.Frame()
+	if !tt.HasText("已应用自定义主题色：#7C3AED") || !tt.HasText("自定义 #7C3AED") || !tt.HasText("恢复默认") {
+		t.Errorf("expected applied custom accent state; texts=%q", tt.Texts())
+	}
+	reloaded := app.NewWithOptions(app.Options{
+		Cleaner:           cleaner.NewWithProvider(testCleanerProvider{roots: []string{tmp}}),
+		AV:                fakeAVEngine{},
+		Auth:              auth.NewLogtoStub(),
+		USB:               &fakeUSBProvider{},
+		AgentConfigPath:   filepath.Join(tmp, "agent_config.json"),
+		RemoteHistoryPath: filepath.Join(tmp, "remote_history.json"),
+		PrefsPath:         filepath.Join(tmp, "ui_prefs.json"),
+		CollectInfo:       func() sysinfo.Info { return fakeInfo },
+	})
+	rtt := ui.NewTester(reloaded.View, 1200, 780)
+	if err := rtt.Click("更多"); err != nil {
+		t.Fatalf("reloaded open more menu: %v", err)
+	}
+	rtt.Frame()
+	if err := rtt.Click("设置"); err != nil {
+		t.Fatalf("reloaded nav settings: %v", err)
+	}
+	rtt.Frame()
+	if !rtt.HasText("自定义 #7C3AED") {
+		t.Errorf("expected persisted custom accent after reload; texts=%q", rtt.Texts())
+	}
+	assertClean(t, rtt, "settings_reloaded")
 	assertClean(t, tt, "settings")
 
 	tt.Scroll(ui.Point{X: 600, Y: 400}, 0, 800)

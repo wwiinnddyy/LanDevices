@@ -42,6 +42,7 @@ type Options struct {
 	USB               usb.Provider
 	AgentConfigPath   string
 	RemoteHistoryPath string
+	PrefsPath         string
 	CollectInfo       func() sysinfo.Info
 	Window            WindowActions
 	USBPopup          USBPopupActions
@@ -206,13 +207,21 @@ type App struct {
 	cancelUpdate map[string]func()
 
 	// Client settings
-	themeMode     *ui.Signal[string]
-	darkIconState *ui.Signal[bool]
-	soundEnabled  *ui.Signal[bool]
-	soundVolume   *ui.Signal[float64]
-	deviceAlias   *ui.Signal[string]
-	heartbeatSec  *ui.Signal[float64]
-	autoScan      *ui.Signal[bool]
+	prefsPath       string
+	themeMode       *ui.Signal[string]
+	accentID        *ui.Signal[string]
+	customAccentHex *ui.Signal[string]
+	accentInput     *ui.Signal[string]
+	curLightTheme   *ui.Theme
+	curDarkTheme    *ui.Theme
+	curUSBLight     *ui.Theme
+	curUSBDark      *ui.Theme
+	darkIconState   *ui.Signal[bool]
+	soundEnabled    *ui.Signal[bool]
+	soundVolume     *ui.Signal[float64]
+	deviceAlias     *ui.Signal[string]
+	heartbeatSec    *ui.Signal[float64]
+	autoScan        *ui.Signal[bool]
 
 	// Derived memos
 	healthScore      *ui.Memo[int]
@@ -281,6 +290,16 @@ func NewWithOptions(opts Options) *App {
 	initExcl := []string{`/var/lib/landevices`}
 	if info.OS == "windows" {
 		initExcl = []string{`D:\LanDevicesData`}
+	}
+	pPath := opts.PrefsPath
+	if pPath == "" {
+		pPath = defaultUIPrefsPath()
+	}
+	prefs := loadUIPrefs(pPath)
+	lTheme, dTheme, ulTheme, udTheme := buildThemePair(prefs.AccentID, prefs.CustomHex)
+	initHexInput := prefs.CustomHex
+	if initHexInput == "" {
+		initHexInput = findAccentPreset(prefs.AccentID).LightHex
 	}
 
 	a := &App{
@@ -386,8 +405,16 @@ func NewWithOptions(opts Options) *App {
 		logQuery:       ui.NewSignal(""),
 		logFilter:      ui.NewSignal("全部"),
 		cancelUpdate:   map[string]func(){},
-		themeMode:      ui.NewSignal("跟随系统"),
-		darkIconState:  ui.NewSignal(false),
+		prefsPath:       pPath,
+		themeMode:       ui.NewSignal(prefs.ThemeMode),
+		accentID:        ui.NewSignal(prefs.AccentID),
+		customAccentHex: ui.NewSignal(prefs.CustomHex),
+		accentInput:     ui.NewSignal(initHexInput),
+		curLightTheme:   lTheme,
+		curDarkTheme:    dTheme,
+		curUSBLight:     ulTheme,
+		curUSBDark:      udTheme,
+		darkIconState:   ui.NewSignal(prefs.ThemeMode == "深色"),
 		soundEnabled:   ui.NewSignal(true),
 		soundVolume:    ui.NewSignal(70.0),
 		deviceAlias:    ui.NewSignal(info.Hostname),
@@ -1849,9 +1876,9 @@ func (a *App) applyThemeTo(ctx *ui.Context, transparentRoot bool) {
 	if ctx == nil {
 		return
 	}
-	light, dark := lanLightTheme(), lanDarkTheme()
+	light, dark := a.curLightTheme, a.curDarkTheme
 	if transparentRoot {
-		light, dark = usbLightTheme(), usbDarkTheme()
+		light, dark = a.curUSBLight, a.curUSBDark
 	}
 	switch a.themeMode.Peek() {
 	case "浅色":
@@ -1868,9 +1895,45 @@ func (a *App) applyViewTheme() {
 	a.applyThemeTo(a.usbCtx, true)
 }
 
-func (a *App) SetThemeMode(mode string) {
-	a.themeMode.Set(mode)
-	switch mode {
+func (a *App) persistUIPrefs() {
+	_ = saveUIPrefs(a.prefsPath, uiPrefs{
+		ThemeMode: a.themeMode.Peek(),
+		AccentID:  a.accentID.Peek(),
+		CustomHex: a.customAccentHex.Peek(),
+	})
+}
+
+func (a *App) rebuildAndApplyThemes(id, customHex string) {
+	a.curLightTheme, a.curDarkTheme, a.curUSBLight, a.curUSBDark = buildThemePair(id, customHex)
+	a.accentID.Set(id)
+	a.customAccentHex.Set(customHex)
+	a.applyViewTheme()
+	a.persistUIPrefs()
+}
+
+// SelectAccentPreset switches to one of the built-in theme color presets live.
+func (a *App) SelectAccentPreset(id string) {
+	p := findAccentPreset(id)
+	a.accentInput.Set(p.LightHex)
+	a.rebuildAndApplyThemes(p.ID, "")
+	a.showNotice(LogInfo, "已切换主题色："+p.Name)
+}
+
+// ApplyCustomAccent validates and applies a user-entered "#RRGGBB" theme color live.
+func (a *App) ApplyCustomAccent() {
+	norm, _, _, _, err := normalizeHexColor(a.accentInput.Peek())
+	if err != nil {
+		a.showNotice(LogWarn, err.Error())
+		return
+	}
+	a.accentInput.Set(norm)
+	a.rebuildAndApplyThemes("custom", norm)
+	a.showNotice(LogOK, "已应用自定义主题色："+norm)
+}
+
+// SyncThemeSource applies the persisted theme mode to the host OS window theme source.
+func (a *App) SyncThemeSource() {
+	switch a.themeMode.Peek() {
 	case "浅色":
 		a.darkIconState.Set(false)
 		mygo.Theme.SetSource(mygo.ThemeLight)
@@ -1880,7 +1943,13 @@ func (a *App) SetThemeMode(mode string) {
 	default:
 		mygo.Theme.SetSource(mygo.ThemeSystem)
 	}
+}
+
+func (a *App) SetThemeMode(mode string) {
+	a.themeMode.Set(mode)
+	a.SyncThemeSource()
 	a.applyViewTheme()
+	a.persistUIPrefs()
 }
 
 func (a *App) ToggleDarkQuick(dark bool) {

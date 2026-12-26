@@ -238,7 +238,7 @@ func (a *App) floatingBottomDock(pillLook s.Attr) {
 						return s.RGBA(0, 0, 0, 0)
 					}),
 					s.Hover(s.TextColor(s.Palette.Text), s.Background(s.Palette.SurfaceHover.Alpha(0.75))),
-					s.Checked(s.TextColor(s.Palette.Accent)),
+					s.Checked(s.Background(s.RGBA(0, 0, 0, 0)), s.TextColor(s.Palette.Accent)),
 				))
 				kit.OnClick(b, sound.Select, func() {
 					if isMenu {
