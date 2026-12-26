@@ -9,12 +9,33 @@ import (
 	"github.com/ELY-Open-Source/CrychicUI/feedback"
 	"github.com/ELY-Open-Source/CrychicUI/icon"
 	"github.com/ELY-Open-Source/CrychicUI/kit"
+	"github.com/ELY-Open-Source/CrychicUI/overlay"
 	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 	"github.com/wwiinnddyy/LanDevices/internal/av"
+	"github.com/wwiinnddyy/LanDevices/internal/cleaner"
 )
 
 func (a *App) antivirusPage() {
+	overlay.DangerDialog(
+		"彻底删除隔离文件",
+		func() string {
+			name := a.avDelTargetName.Get()
+			if name == "" {
+				name = "所选隔离文件"
+			}
+			return fmt.Sprintf("确定要彻底删除「%s」吗？删除后无法再还原。", name)
+		},
+		a.avDelConfirmOpen,
+		overlay.DangerDialogOptions{
+			Cancel:  "取消",
+			Confirm: "彻底删除",
+			OnAction: func(_ string) {
+				a.ConfirmDeleteQuarantine()
+			},
+		},
+	)
+
 	ui.Column().BaseStyle(colBase, s.Gap(22), s.Padding(14, 0, 8, 0)).Style(fillW).Children(func() {
 		a.avHero()
 		a.avSummaryCards()
@@ -187,8 +208,8 @@ func (a *App) avSummaryCards() {
 			}
 			return "点击「更新病毒库」同步"
 		}, s.Palette.TextMuted))
-		arrive(kpiCard("archive", "威胁记录", func() string {
-			return fmt.Sprintf("%d 项", len(a.avThreats.Get()))
+		arrive(kpiCard("archive", "威胁 / 隔离", func() string {
+			return fmt.Sprintf("%d / %d", len(a.avThreats.Get()), len(a.avQuarantine.Get()))
 		}, func() string {
 			if t := a.avLastScan.Get(); t != "" {
 				return "上次扫描：" + t
@@ -205,7 +226,7 @@ func (a *App) avWorkspaceCard() {
 			s.BorderWidth(0, 0, 1, 0),
 			s.BorderColor(s.Palette.Border),
 		).Children(func() {
-			choice.Segments("查杀结果分类", []string{"扫描记录", "自定义路径", "威胁记录"}, a.avTab)
+			choice.Segments("查杀结果分类", []string{"扫描记录", "自定义路径", "威胁记录", "隔离区"}, a.avTab)
 			ui.Box().Style(flexGrow)
 			kit.Muted(func() string {
 				if d := a.avLastDurMs.Get(); d > 0 && a.avPhase.Get() != "scanning" {
@@ -217,13 +238,15 @@ func (a *App) avWorkspaceCard() {
 
 		ui.Box().BaseStyle(s.Padding(20)).Style(fillW).Children(func() {
 			ui.DynamicOn(func() string {
-				return fmt.Sprintf("%s|%s|%d|%s", a.avTab.Get(), a.avPhase.Get(), len(a.avThreats.Get()), a.avStatus.Get().Detail)
+				return fmt.Sprintf("%s|%s|%d|%d|%s", a.avTab.Get(), a.avPhase.Get(), len(a.avThreats.Get()), len(a.avQuarantine.Get()), a.avStatus.Get().Detail)
 			}, func(_ string) {
 				switch a.avTab.Peek() {
 				case "自定义路径":
 					a.avCustomScanPanel()
 				case "威胁记录":
 					a.avThreatsPanel()
+				case "隔离区":
+					a.avQuarantinePanel()
 				default:
 					a.avRecordsPanel()
 				}
@@ -235,10 +258,19 @@ func (a *App) avWorkspaceCard() {
 func (a *App) avRecordsPanel() {
 	switch a.avPhase.Peek() {
 	case "scanning":
-		ui.Column().BaseStyle(colBase, s.Align(s.Center), s.Gap(10), s.Padding(20, 0)).Style(fillW).Children(func() {
+		ui.Column().BaseStyle(colBase, s.Align(s.Center), s.Gap(12), s.Padding(16, 0)).Style(fillW).Children(func() {
 			feedback.OrbitLoader("正在扫描").Style(s.Size(26, 26))
-			ui.Text(a.avStage.Get).Style(bold, s.FontSize(kit.Rem(0.95)))
-			kit.Muted("正在执行本地安全查杀，点击上方「停止查杀」可中断。").Style(s.FontSize(kit.Rem(0.8)))
+			ui.Text(func() string {
+				p := a.avScanProg.Get()
+				if p.ScannedFiles > 0 {
+					return fmt.Sprintf("正在扫描第 %d 个文件（%.1f MB）", p.ScannedFiles, float64(p.BytesScanned)/(1024*1024))
+				}
+				return "正在初始化本地安全扫描…"
+			}).Style(bold, s.FontSize(kit.Rem(0.96)))
+			ui.Box().Style(fillW, s.MaxWidth(520)).Children(func() {
+				feedback.ProgressBar("查杀进度", a.avProgress.Get)
+			})
+			kit.Muted(a.avStage.Get).Style(s.FontSize(kit.Rem(0.78)), s.MaxWidth(640), s.SingleLine(true))
 		})
 	case "clean":
 		body := a.avLastOutput.Peek()
@@ -291,6 +323,9 @@ func (a *App) avThreatsPanel() {
 	}
 	ui.Column().BaseStyle(colBase, s.Gap(8)).Style(fillW).Children(func() {
 		for _, th := range items {
+			resPath := th.Resource
+			thName := th.Name
+			isolated := th.Status == "已隔离"
 			ui.Box().BaseStyle(rowBase, s.Gap(12), s.Padding(10, 12)).Style(
 				fillW,
 				s.Radius(kit.Radius(0.9)),
@@ -298,17 +333,64 @@ func (a *App) avThreatsPanel() {
 				s.BorderWidth(1),
 				s.BorderColor(s.Palette.Border),
 			).Children(func() {
-				ui.Icon(icon.Must("triangle-alert")).Style(iconSm, s.TextColor(s.Palette.Danger))
+				ui.Icon(icon.Must("triangle-alert")).Style(iconSm, s.TextColor(func() s.Color {
+					if isolated {
+						return s.Palette.Success
+					}
+					return s.Palette.Danger
+				}))
 				ui.Column().BaseStyle(colBase, s.Gap(2)).Style(flexGrow).Children(func() {
-					ui.Text(th.Name).Style(bold, s.FontSize(kit.Rem(0.88)))
-					if th.Resource != "" {
-						kit.Muted(th.Resource).Style(s.FontSize(kit.Rem(0.76)), s.SingleLine(true))
+					ui.Text(thName).Style(bold, s.FontSize(kit.Rem(0.88)))
+					if resPath != "" {
+						kit.Muted(resPath).Style(s.FontSize(kit.Rem(0.76)), s.SingleLine(true))
 					}
 				})
-				kit.Chip(th.Status, s.Palette.Warning)
+				kit.Chip(th.Status, func() s.Color {
+					if isolated {
+						return s.Palette.Success
+					}
+					return s.Palette.Warning
+				})
 				if th.Time != "" {
 					kit.Muted(th.Time).Style(s.FontSize(kit.Rem(0.76)), noShrink)
 				}
+				if resPath != "" && !isolated {
+					button.Soft("隔离", func() { a.QuarantineAVThreat(resPath, thName) })
+					button.Ghost("定位", func() { a.OpenLocalPath(resPath) })
+				}
+			})
+		}
+	})
+}
+
+func (a *App) avQuarantinePanel() {
+	items := a.avQuarantine.Peek()
+	if len(items) == 0 {
+		feedback.EmptyState("archive", "隔离区为空", "检出威胁后点击「隔离」，文件会被安全转移至此。", "", nil)
+		return
+	}
+	ui.Column().BaseStyle(colBase, s.Gap(8)).Style(fillW).Children(func() {
+		for _, q := range items {
+			id := q.ID
+			name := q.ThreatName
+			ui.Box().BaseStyle(rowBase, s.Gap(12), s.Padding(10, 12)).Style(
+				fillW,
+				s.Radius(kit.Radius(0.9)),
+				s.Background(s.Palette.Surface.Alpha(0.7)),
+				s.BorderWidth(1),
+				s.BorderColor(s.Palette.Border),
+			).Children(func() {
+				ui.Icon(icon.Must("archive")).Style(iconSm, s.TextColor(s.Palette.Accent))
+				ui.Column().BaseStyle(colBase, s.Gap(2)).Style(flexGrow).Children(func() {
+					ui.Text(name).Style(bold, s.FontSize(kit.Rem(0.88)))
+					kit.Muted(q.OrigPath).Style(s.FontSize(kit.Rem(0.76)), s.SingleLine(true))
+				})
+				kit.Muted(cleaner.FormatBytes(q.SizeBytes)).Style(s.FontSize(kit.Rem(0.76)), noShrink)
+				if q.QuarantinedAt != "" {
+					kit.Muted(q.QuarantinedAt).Style(s.FontSize(kit.Rem(0.74)), noShrink)
+				}
+				button.Outline("还原", func() { a.RestoreAVQuarantine(id) })
+				button.Ghost("删除", func() { a.RequestDeleteQuarantine(id, name) })
 			})
 		}
 	})

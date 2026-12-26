@@ -105,6 +105,9 @@ func (a *App) remoteHero() {
 				button.CopyButton("复制直连地址", a.localDirectEndpoint, button.CopyButtonOptions{
 					OnCopy: func() { a.showNotice(LogInfo, "已复制本机直连地址："+a.localDirectEndpoint()) },
 				})
+				button.CopyButton("复制邀请信息", a.localRemoteBundle, button.CopyButtonOptions{
+					OnCopy: func() { a.showNotice(LogInfo, "已复制地址、验证码与设备指纹") },
+				})
 			})
 		})
 	})
@@ -204,6 +207,44 @@ func (a *App) remoteConnectPanel() {
 					}
 					return "立即连接"
 				}, a.ConnectRemote)
+			})
+		})
+
+		ui.Show(func() bool { return len(a.rcHistory.Get()) > 0 }, func() {
+			ui.Column().BaseStyle(colBase, s.Gap(8), s.Padding(12, 0, 0, 0), s.BorderWidth(1, 0, 0, 0), s.BorderColor(s.Palette.Border)).Style(fillW).Children(func() {
+				kit.Muted("最近连接").Style(bold, s.FontSize(kit.Rem(0.8)))
+				ui.DynamicOn(func() string {
+					items := a.rcHistory.Get()
+					return fmt.Sprintf("%d|%v", len(items), items)
+				}, func(_ string) {
+					ui.Column().BaseStyle(colBase, s.Gap(6)).Style(fillW).Children(func() {
+						for _, h := range a.rcHistory.Peek() {
+							entry := h
+							ui.Box().BaseStyle(rowBase, s.Gap(10), s.Padding(8, 12)).Style(
+								fillW,
+								s.Radius(kit.Radius(0.85)),
+								s.Background(s.Palette.Surface.Alpha(0.65)),
+								s.BorderWidth(1),
+								s.BorderColor(s.Palette.Border),
+							).Children(func() {
+								ui.Icon(icon.Must("monitor")).Style(iconSm, s.TextColor(s.Palette.Accent))
+								ui.Column().BaseStyle(colBase, s.Gap(1)).Style(flexGrow).Children(func() {
+									label := entry.Addr
+									if entry.HostName != "" {
+										label = entry.HostName + " · " + entry.Addr
+									}
+									ui.Text(label).Style(bold, s.FontSize(kit.Rem(0.84)), single)
+									if entry.Fingerprint != "" {
+										kit.Muted("指纹：" + entry.Fingerprint).Style(s.FontSize(kit.Rem(0.72)), single)
+									}
+								})
+								kit.Muted(entry.LastAt).Style(s.FontSize(kit.Rem(0.74)), noShrink)
+								button.Soft("填入", func() { a.ApplyRemoteHistory(entry) })
+								button.Ghost("移除", func() { a.RemoveRemoteHistory(entry.Addr) })
+							})
+						}
+					})
+				})
 			})
 		})
 	})

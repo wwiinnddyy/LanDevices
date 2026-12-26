@@ -127,20 +127,30 @@ func TestLanDevicesClientFlows(t *testing.T) {
 		TotalMem:     16 << 30,
 		FreeMem:      8 << 30,
 		UsedMemPct:   50,
-		DiskPath:     "C:\\",
-		TotalDisk:    512 << 30,
-		FreeDisk:     256 << 30,
-		UsedDiskPct:  50,
-		Uptime:       2 * time.Hour,
+		DiskPath:        "C:\\",
+		TotalDisk:       512 << 30,
+		FreeDisk:        256 << 30,
+		UsedDiskPct:     50,
+		NetDownBps:      128 * 1024,
+		NetUpBps:        32 * 1024,
+		DiskIOAvailable: true,
+		DiskReadBps:     4 * 1024 * 1024,
+		DiskWriteBps:    512 * 1024,
+		TopProcesses: []sysinfo.ProcessInfo{
+			{PID: 1024, Name: "explorer.exe", MemBytes: 256 << 20, CPUPct: 2.4},
+			{PID: 2048, Name: "chrome.exe", MemBytes: 512 << 20, CPUPct: 8.1},
+		},
+		Uptime: 2 * time.Hour,
 	}
 
 	var minCalls, maxCalls, closeCalls int
 	console := app.NewWithOptions(app.Options{
-		Cleaner:         cleaner.NewWithProvider(testCleanerProvider{roots: []string{tmp}}),
-		AV:              fakeAVEngine{},
-		Auth:            auth.NewLogtoStub(),
-		AgentConfigPath: filepath.Join(tmp, "agent_config.json"),
-		CollectInfo:     func() sysinfo.Info { return fakeInfo },
+		Cleaner:           cleaner.NewWithProvider(testCleanerProvider{roots: []string{tmp}}),
+		AV:                fakeAVEngine{},
+		Auth:              auth.NewLogtoStub(),
+		AgentConfigPath:   filepath.Join(tmp, "agent_config.json"),
+		RemoteHistoryPath: filepath.Join(tmp, "remote_history.json"),
+		CollectInfo:       func() sysinfo.Info { return fakeInfo },
 		Window: app.WindowActions{
 			Minimize:       func() { minCalls++ },
 			ToggleMaximize: func() { maxCalls++ },
@@ -191,6 +201,13 @@ func TestLanDevicesClientFlows(t *testing.T) {
 		t.Fatalf("click av scan: %v", err)
 	}
 	waitForText(t, tt, "本轮扫描未发现威胁")
+	if err := tt.Click("隔离区"); err != nil {
+		t.Fatalf("nav av quarantine tab: %v", err)
+	}
+	tt.Frame()
+	if !tt.HasText("隔离区为空") {
+		t.Errorf("expected empty quarantine state; texts=%q", tt.Texts())
+	}
 	assertClean(t, tt, "antivirus")
 
 	// Freeze / Restore UI preview page.
@@ -279,7 +296,7 @@ func TestLanDevicesClientFlows(t *testing.T) {
 		t.Fatalf("nav perf dashboard: %v", err)
 	}
 	tt.Frame()
-	if !tt.HasText("性能看板") || !tt.HasText("CPU 占用") || !tt.HasText("内存占用") || !tt.HasText("TEST-PC") {
+	if !tt.HasText("性能看板") || !tt.HasText("CPU 占用") || !tt.HasText("网络下行") || !tt.HasText("进程占用排行") || !tt.HasText("chrome.exe") {
 		t.Errorf("perf dashboard page missing expected fields; texts=%q", tt.Texts())
 	}
 	assertClean(t, tt, "device")

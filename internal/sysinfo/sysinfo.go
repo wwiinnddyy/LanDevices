@@ -9,26 +9,40 @@ import (
 	"time"
 )
 
+// ProcessInfo summarizes a running local process's resource consumption.
+type ProcessInfo struct {
+	PID      uint32
+	Name     string
+	MemBytes uint64
+	CPUPct   float64
+}
+
 // Info describes real runtime and hardware information of the local client device.
 type Info struct {
-	Hostname     string
-	PlatformName string
-	OS           string
-	Arch         string
-	CPUCount     int
-	UsedCPUPct   float64
-	GoVersion    string
-	HomeDir      string
-	TempDir      string
-	LocalIP      string
-	TotalMem     uint64
-	FreeMem      uint64
-	UsedMemPct   float64
-	DiskPath     string
-	TotalDisk    uint64
-	FreeDisk     uint64
-	UsedDiskPct  float64
-	Uptime       time.Duration
+	Hostname        string
+	PlatformName    string
+	OS              string
+	Arch            string
+	CPUCount        int
+	UsedCPUPct      float64
+	GoVersion       string
+	HomeDir         string
+	TempDir         string
+	LocalIP         string
+	TotalMem        uint64
+	FreeMem         uint64
+	UsedMemPct      float64
+	DiskPath        string
+	TotalDisk       uint64
+	FreeDisk        uint64
+	UsedDiskPct     float64
+	NetDownBps      float64
+	NetUpBps        float64
+	DiskReadBps     float64
+	DiskWriteBps    float64
+	DiskIOAvailable bool
+	TopProcesses    []ProcessInfo
+	Uptime          time.Duration
 }
 
 // Collect reads local host telemetry using platform-specific pure-Go adapters.

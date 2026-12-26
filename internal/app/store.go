@@ -28,12 +28,13 @@ type WindowActions struct {
 
 // Options lets tests inject custom backends or host info collectors.
 type Options struct {
-	Cleaner         cleaner.Cleaner
-	AV              av.Engine
-	Auth            auth.Provider
-	AgentConfigPath string
-	CollectInfo     func() sysinfo.Info
-	Window          WindowActions
+	Cleaner           cleaner.Cleaner
+	AV                av.Engine
+	Auth              auth.Provider
+	AgentConfigPath   string
+	RemoteHistoryPath string
+	CollectInfo       func() sysinfo.Info
+	Window            WindowActions
 }
 
 // App holds the reactive state and actions for the LanDevices desktop client.
@@ -51,6 +52,7 @@ type App struct {
 
 	// Performance dashboard live telemetry
 	perfRunning    *ui.Signal[bool]
+	perfProcSort   *ui.Signal[string] // "按内存" | "按 CPU"
 	cpuHistory     *ui.Signal[[]float64]
 	memHistory     *ui.Signal[[]float64]
 	cancelPerfLoop context.CancelFunc
@@ -81,6 +83,8 @@ type App struct {
 	cleanProgress    *ui.Signal[float64]
 	cleanStage       *ui.Signal[string]
 	cleanFilter      *ui.Signal[string] // "全部", "安全", "谨慎", "有垃圾"
+	cleanQuery       *ui.Signal[string]
+	cleanLastScanAt  *ui.Signal[string]
 	cleanConfirmOpen *ui.Signal[bool]
 	cleanLastFreed   *ui.Signal[int64]
 	cleanLastFiles   *ui.Signal[int]
@@ -97,19 +101,28 @@ type App struct {
 	avLastDurMs  *ui.Signal[int64]
 	avTab        *ui.Signal[string]
 	avCustomPath *ui.Signal[string]
-	avStatus     *ui.Signal[av.Status]
-	avThreats    *ui.Signal[[]av.Threat]
-	avRefreshing *ui.Signal[bool]
-	avUpdating   *ui.Signal[bool]
-	avLoadedOnce bool
-	cancelAV     context.CancelFunc
+	avStatus         *ui.Signal[av.Status]
+	avThreats        *ui.Signal[[]av.Threat]
+	avScanProg       *ui.Signal[av.ScanProgress]
+	avQuarantine     *ui.Signal[[]av.QuarantineItem]
+	avDelConfirmOpen *ui.Signal[bool]
+	avDelTargetID    *ui.Signal[string]
+	avDelTargetName  *ui.Signal[string]
+	avRefreshing     *ui.Signal[bool]
+	avUpdating       *ui.Signal[bool]
+	avLoadedOnce     bool
+	cancelAV         context.CancelFunc
 
 	// Freeze / Restore UI preview state (no backend wired yet)
-	freezeMode        *ui.Signal[string] // "thawed", "frozen", "once"
-	freezeSysEnabled  *ui.Signal[bool]
-	freezeDataEnabled *ui.Signal[bool]
+	freezeMode         *ui.Signal[string] // "thawed", "frozen", "once"
+	freezeSysEnabled   *ui.Signal[bool]
+	freezeDataEnabled  *ui.Signal[bool]
+	freezeExclusions   *ui.Signal[[]string]
+	freezeNewExclusion *ui.Signal[string]
 
 	// Built-in remote control (pure Go QUIC + TLS 1.3, direct/no relay)
+	rcHistoryPath  string
+	rcHistory      *ui.Signal[[]RemoteHistoryEntry]
 	rcTab          *ui.Signal[string]
 	rcHostRunning  *ui.Signal[bool]
 	rcHostAddr     *ui.Signal[string]
@@ -225,6 +238,18 @@ func NewWithOptions(opts Options) *App {
 	if sess, ok := ap.CurrentSession(); ok {
 		initUser = sess.User
 	}
+	rcHistPath := opts.RemoteHistoryPath
+	if rcHistPath == "" {
+		rcHistPath = defaultRemoteHistoryPath()
+	}
+	initHist := loadRemoteHistory(rcHistPath)
+	if initHist == nil {
+		initHist = []RemoteHistoryEntry{}
+	}
+	initExcl := []string{`/var/lib/landevices`}
+	if info.OS == "windows" {
+		initExcl = []string{`D:\LanDevicesData`}
+	}
 
 	a := &App{
 		cleaner:        cl,
@@ -238,12 +263,14 @@ func NewWithOptions(opts Options) *App {
 		activePage:     ui.NewSignal(PageOverview),
 		notice:         ui.NewSignal(""),
 		noticeKind:     ui.NewSignal(LogInfo),
-		hostInfo:       ui.NewSignal(info),
+		hostInfo:       ui.NewSignalFunc(info, hostInfoEqual),
 		cleanItems:       ui.NewSignalFunc(initialCleanerItems(cl), slices.Equal),
 		cleanPhase:       ui.NewSignal("idle"),
 		cleanProgress:    ui.NewSignal(0.0),
 		cleanStage:       ui.NewSignal(""),
 		cleanFilter:      ui.NewSignal("全部"),
+		cleanQuery:       ui.NewSignal(""),
+		cleanLastScanAt:  ui.NewSignal(""),
 		cleanConfirmOpen:  ui.NewSignal(false),
 		avEngineLabel:     ui.NewSignal(av.AvailableEngines()[0].Label),
 		avPhase:           ui.NewSignal("idle"),
@@ -256,11 +283,20 @@ func NewWithOptions(opts Options) *App {
 		avCustomPath:      ui.NewSignal(""),
 		avStatus:          ui.NewSignal(av.Status{EngineName: avEng.Name(), Detail: "点击「刷新状态」读取本地引擎状态"}),
 		avThreats:         ui.NewSignalFunc([]av.Threat{}, slices.Equal),
+		avScanProg:        ui.NewSignal(av.ScanProgress{}),
+		avQuarantine:      ui.NewSignalFunc([]av.QuarantineItem{}, slices.Equal),
+		avDelConfirmOpen:  ui.NewSignal(false),
+		avDelTargetID:     ui.NewSignal(""),
+		avDelTargetName:   ui.NewSignal(""),
 		avRefreshing:      ui.NewSignal(false),
 		avUpdating:        ui.NewSignal(false),
-		freezeMode:        ui.NewSignal("thawed"),
-		freezeSysEnabled:  ui.NewSignal(true),
-		freezeDataEnabled: ui.NewSignal(false),
+		freezeMode:         ui.NewSignal("thawed"),
+		freezeSysEnabled:   ui.NewSignal(true),
+		freezeDataEnabled:  ui.NewSignal(false),
+		freezeExclusions:   ui.NewSignalFunc(initExcl, slices.Equal),
+		freezeNewExclusion: ui.NewSignal(""),
+		rcHistoryPath:      rcHistPath,
+		rcHistory:          ui.NewSignalFunc(initHist, slices.Equal),
 		rcTab:          ui.NewSignal("发起远控"),
 		rcHostRunning:  ui.NewSignal(false),
 		rcHostAddr:     ui.NewSignal(""),
@@ -316,6 +352,7 @@ func NewWithOptions(opts Options) *App {
 		heartbeatSec:   ui.NewSignal(30.0),
 		autoScan:       ui.NewSignal(true),
 		perfRunning:       ui.NewSignal(true),
+		perfProcSort:      ui.NewSignal("按内存"),
 		cpuHistory:        ui.NewSignalFunc([]float64{clampPct(info.UsedCPUPct)}, slices.Equal),
 		memHistory:        ui.NewSignalFunc([]float64{clampPct(info.UsedMemPct)}, slices.Equal),
 		agentConnected:    ui.NewSignal(false),
@@ -515,6 +552,7 @@ func NewWithOptions(opts Options) *App {
 	})
 	a.filteredClean = ui.NewMemoFunc(func() []CleanTargetView {
 		f := a.cleanFilter.Get()
+		q := strings.ToLower(strings.TrimSpace(a.cleanQuery.Get()))
 		var out []CleanTargetView
 		for _, it := range a.cleanItems.Get() {
 			switch f {
@@ -528,6 +566,12 @@ func NewWithOptions(opts Options) *App {
 				}
 			case "有垃圾":
 				if it.Files == 0 && it.Size == 0 {
+					continue
+				}
+			}
+			if q != "" {
+				hay := strings.ToLower(it.Name + " " + it.Description + " " + it.PathSummary)
+				if !strings.Contains(hay, q) {
 					continue
 				}
 			}
@@ -587,6 +631,27 @@ func (a *App) CloseWindow() {
 	if a.winActions.Close != nil {
 		a.winActions.Close()
 	}
+}
+
+func hostInfoEqual(a, b sysinfo.Info) bool {
+	return a.Hostname == b.Hostname &&
+		a.PlatformName == b.PlatformName &&
+		a.LocalIP == b.LocalIP &&
+		a.CPUCount == b.CPUCount &&
+		a.UsedCPUPct == b.UsedCPUPct &&
+		a.TotalMem == b.TotalMem &&
+		a.FreeMem == b.FreeMem &&
+		a.UsedMemPct == b.UsedMemPct &&
+		a.TotalDisk == b.TotalDisk &&
+		a.FreeDisk == b.FreeDisk &&
+		a.UsedDiskPct == b.UsedDiskPct &&
+		a.NetDownBps == b.NetDownBps &&
+		a.NetUpBps == b.NetUpBps &&
+		a.DiskReadBps == b.DiskReadBps &&
+		a.DiskWriteBps == b.DiskWriteBps &&
+		a.DiskIOAvailable == b.DiskIOAvailable &&
+		a.Uptime == b.Uptime &&
+		slices.Equal(a.TopProcesses, b.TopProcesses)
 }
 
 func (a *App) post(fn func()) {
@@ -839,6 +904,7 @@ func (a *App) StartJunkScan() {
 			a.cleanItems.Set(views)
 			a.cleanProgress.Set(1)
 			a.cleanPhase.Set("scanned")
+			a.cleanLastScanAt.Set(time.Now().Format("15:04:05"))
 			a.cleanStage.Set("扫描完成")
 			msg := fmt.Sprintf("扫描完成：共发现 %d 个可清理文件（%s）", snap.TotalFiles, cleaner.FormatBytes(snap.TotalSize))
 			a.appendLog("清理", LogInfo, a.hostInfo.Peek().Hostname, msg)
@@ -1261,6 +1327,20 @@ func (a *App) EnsureAVStatus() {
 	a.RefreshAVStatus(false)
 }
 
+// OpenCleanPath opens the directory of a cleaner category in the OS file manager.
+func (a *App) OpenCleanPath(rawSummary string) {
+	if err := openLocalPath(rawSummary); err != nil {
+		a.showNotice(LogWarn, err.Error())
+	}
+}
+
+// OpenLocalPath opens any existing local path's folder in the OS file manager.
+func (a *App) OpenLocalPath(rawPath string) {
+	if err := openLocalPath(rawPath); err != nil {
+		a.showNotice(LogWarn, err.Error())
+	}
+}
+
 // RefreshAVStatus queries real local antivirus engine state and threat history off the UI thread.
 func (a *App) RefreshAVStatus(notify bool) {
 	if a.avRefreshing.Peek() {
@@ -1278,10 +1358,18 @@ func (a *App) RefreshAVStatus(notify bool) {
 		if threats == nil {
 			threats = []av.Threat{}
 		}
+		var qItems []av.QuarantineItem
+		if qm, ok := a.avEngine.(av.QuarantineManager); ok {
+			qItems, _ = qm.ListQuarantine()
+		}
+		if qItems == nil {
+			qItems = []av.QuarantineItem{}
+		}
 		a.post(func() {
 			a.avRefreshing.Set(false)
 			a.avStatus.Set(st)
 			a.avThreats.Set(threats)
+			a.avQuarantine.Set(qItems)
 			if st.LastQuickScan != "" && a.avLastScan.Peek() == "" {
 				a.avLastScan.Set(st.LastQuickScan)
 			}
@@ -1318,11 +1406,39 @@ func (a *App) StartAVScan(typ av.ScanType, targetPath string) {
 	a.cancelAV = cancel
 	a.avTab.Set("扫描记录")
 	a.avPhase.Set("scanning")
-	a.avStage.Set("正在调用 " + a.avEngine.Name() + " 执行" + label + "…")
+	a.avProgress.Set(0.02)
+	a.avScanProg.Set(av.ScanProgress{})
+	a.avStage.Set("正在执行" + label + "…")
 	a.avLastOutput.Set("")
 
 	go func() {
-		res, err := a.avEngine.Scan(ctx, typ, targetPath)
+		var (
+			res av.ScanResult
+			err error
+		)
+		if ps, ok := a.avEngine.(av.ProgressScanner); ok {
+			res, err = ps.ScanWithProgress(ctx, typ, targetPath, func(p av.ScanProgress) {
+				a.post(func() {
+					if a.avPhase.Peek() != "scanning" {
+						return
+					}
+					a.avScanProg.Set(p)
+					ratio := 0.04
+					if p.MaxFiles > 0 {
+						ratio = float64(p.ScannedFiles) / float64(p.MaxFiles)
+						if ratio > 0.98 {
+							ratio = 0.98
+						}
+					}
+					a.avProgress.Set(ratio)
+					if p.CurrentPath != "" {
+						a.avStage.Set(fmt.Sprintf("已扫描 %d 个文件（%.1f MB）· %s", p.ScannedFiles, float64(p.BytesScanned)/(1024*1024), p.CurrentPath))
+					}
+				})
+			})
+		} else {
+			res, err = a.avEngine.Scan(ctx, typ, targetPath)
+		}
 		var threats []av.Threat
 		if err == nil && !res.Clean {
 			threats, _ = a.avEngine.ListThreats(context.Background())
@@ -1332,6 +1448,7 @@ func (a *App) StartAVScan(typ av.ScanType, targetPath string) {
 			if ctx.Err() != nil {
 				a.avPhase.Set("idle")
 				a.avStage.Set("")
+				a.avProgress.Set(0)
 				a.showNotice(LogInfo, "已取消本次查杀")
 				return
 			}
@@ -1343,6 +1460,7 @@ func (a *App) StartAVScan(typ av.ScanType, targetPath string) {
 				a.showNotice(LogWarn, err.Error())
 				return
 			}
+			a.avProgress.Set(1)
 			a.avLastScan.Set(time.Now().Format("2006-01-02 15:04"))
 			a.avLastOutput.Set(res.Output)
 			if res.Clean {
@@ -1371,27 +1489,125 @@ func (a *App) StopAVScan() {
 	}
 }
 
-// UpdateAVSignatures triggers a real virus definition update on the platform engine.
+// UpdateAVSignatures checks the connected management server (or local cache) for rule updates.
 func (a *App) UpdateAVSignatures() {
 	if a.avUpdating.Peek() {
 		return
 	}
 	a.avUpdating.Set(true)
-	a.showNotice(LogInfo, "正在检查并更新病毒特征库…")
+	srvURL := strings.TrimSpace(a.agentServerURL.Peek())
+	a.showNotice(LogInfo, "正在检查并更新病毒规则库…")
 	go func() {
 		ctx, cancel := context.WithTimeout(context.Background(), 2*time.Minute)
 		defer cancel()
-		msg, err := a.avEngine.UpdateSignatures(ctx)
+		var (
+			msg string
+			err error
+		)
+		if up, ok := a.avEngine.(av.RuleURLUpdater); ok {
+			msg, err = up.UpdateSignaturesFromURL(ctx, srvURL)
+		} else {
+			msg, err = a.avEngine.UpdateSignatures(ctx)
+		}
 		a.post(func() {
 			a.avUpdating.Set(false)
 			if err != nil {
-				a.appendLog("杀毒", LogWarn, a.hostInfo.Peek().Hostname, "特征库更新失败："+err.Error())
+				a.appendLog("杀毒", LogWarn, a.hostInfo.Peek().Hostname, "规则库更新失败："+err.Error())
 				a.showNotice(LogWarn, err.Error())
 				return
 			}
-			a.appendLog("杀毒", LogOK, a.hostInfo.Peek().Hostname, "病毒特征库更新完成")
+			a.appendLog("杀毒", LogOK, a.hostInfo.Peek().Hostname, msg)
 			a.showNotice(LogOK, msg)
 			a.RefreshAVStatus(false)
+		})
+	}()
+}
+
+// QuarantineAVThreat moves a detected file into the local quarantine vault.
+func (a *App) QuarantineAVThreat(origPath, threatName string) {
+	qm, ok := a.avEngine.(av.QuarantineManager)
+	if !ok {
+		a.showNotice(LogWarn, "当前引擎暂不支持隔离区")
+		return
+	}
+	go func() {
+		item, err := qm.QuarantineThreat(origPath, threatName)
+		threats, _ := a.avEngine.ListThreats(context.Background())
+		qItems, _ := qm.ListQuarantine()
+		a.post(func() {
+			if err != nil {
+				a.showNotice(LogWarn, err.Error())
+				return
+			}
+			if threats != nil {
+				a.avThreats.Set(threats)
+			}
+			if qItems != nil {
+				a.avQuarantine.Set(qItems)
+			}
+			msg := "已隔离文件：" + item.OrigPath
+			a.appendLog("杀毒", LogOK, a.hostInfo.Peek().Hostname, msg)
+			a.showNotice(LogOK, "已将威胁移入隔离区")
+		})
+	}()
+}
+
+// RestoreAVQuarantine restores an isolated file back to its original path.
+func (a *App) RestoreAVQuarantine(id string) {
+	qm, ok := a.avEngine.(av.QuarantineManager)
+	if !ok {
+		return
+	}
+	go func() {
+		orig, err := qm.RestoreQuarantine(id)
+		qItems, _ := qm.ListQuarantine()
+		a.post(func() {
+			if err != nil {
+				a.showNotice(LogWarn, err.Error())
+				return
+			}
+			if qItems != nil {
+				a.avQuarantine.Set(qItems)
+			}
+			msg := "已还原隔离文件：" + orig
+			a.appendLog("杀毒", LogInfo, a.hostInfo.Peek().Hostname, msg)
+			a.showNotice(LogOK, "文件已还原至原路径")
+		})
+	}()
+}
+
+// RequestDeleteQuarantine opens a confirmation dialog before deleting an isolated file forever.
+func (a *App) RequestDeleteQuarantine(id, name string) {
+	a.avDelTargetID.Set(id)
+	a.avDelTargetName.Set(name)
+	a.avDelConfirmOpen.Set(true)
+}
+
+// ConfirmDeleteQuarantine permanently removes the confirmed quarantine item.
+func (a *App) ConfirmDeleteQuarantine() {
+	id := a.avDelTargetID.Peek()
+	if id == "" {
+		return
+	}
+	qm, ok := a.avEngine.(av.QuarantineManager)
+	if !ok {
+		return
+	}
+	go func() {
+		err := qm.DeleteQuarantine(id)
+		qItems, _ := qm.ListQuarantine()
+		a.post(func() {
+			a.avDelTargetID.Set("")
+			a.avDelTargetName.Set("")
+			if err != nil {
+				a.showNotice(LogWarn, err.Error())
+				return
+			}
+			if qItems != nil {
+				a.avQuarantine.Set(qItems)
+			}
+			a.appendLog("杀毒", LogInfo, a.hostInfo.Peek().Hostname, "已彻底删除隔离文件")
+			a.showNotice(LogOK, "已彻底删除隔离文件")
 		})
 	}()
 }
@@ -1400,12 +1616,45 @@ func (a *App) SetFreezeMode(mode string) {
 	a.freezeMode.Set(mode)
 	switch mode {
 	case "frozen":
-		a.showNotice(LogInfo, "已切换为「重启即还原」预览状态（待移植真实还原后端）")
+		a.showNotice(LogInfo, "已切换为「重启即还原」预览状态")
 	case "once":
-		a.showNotice(LogInfo, "已切换为「下次重启解冻」预览状态（待移植真实还原后端）")
+		a.showNotice(LogInfo, "已切换为「下次重启解冻」预览状态")
 	default:
-		a.showNotice(LogInfo, "已切换为「持续解冻」预览状态（待移植真实还原后端）")
+		a.showNotice(LogInfo, "已切换为「持续解冻」预览状态")
 	}
+}
+
+// AddFreezeExclusion adds a directory path to the freeze exclusion preview list.
+func (a *App) AddFreezeExclusion() {
+	p := strings.TrimSpace(a.freezeNewExclusion.Peek())
+	if p == "" {
+		a.showNotice(LogWarn, "请输入需要排除的目录路径")
+		return
+	}
+	cur := slices.Clone(a.freezeExclusions.Peek())
+	for _, ex := range cur {
+		if strings.EqualFold(ex, p) {
+			a.showNotice(LogInfo, "该目录已在排除列表中")
+			return
+		}
+	}
+	cur = append(cur, p)
+	a.freezeExclusions.Set(cur)
+	a.freezeNewExclusion.Set("")
+	a.showNotice(LogOK, "已添加排除目录（预览配置）")
+}
+
+// RemoveFreezeExclusion deletes a directory path from the freeze exclusion preview list.
+func (a *App) RemoveFreezeExclusion(path string) {
+	cur := a.freezeExclusions.Peek()
+	var next []string
+	for _, ex := range cur {
+		if ex != path {
+			next = append(next, ex)
+		}
+	}
+	a.freezeExclusions.Set(next)
+	a.showNotice(LogInfo, "已移除排除目录")
 }
 
 func (a *App) ClearLogs() {
@@ -1600,10 +1849,67 @@ func (a *App) ConnectRemote() {
 			a.rcStats.Set(stats)
 			a.rcConnected.Set(true)
 			a.rcTargetFP.Set(stats.PeerFingerprint)
+			a.recordRemoteHistory(norm, stats.PeerFingerprint, stats.HostName)
 			a.appendLog("远控", LogOK, norm, "已建立远程协助连接")
 			a.showNotice(LogOK, "已连接 "+stats.HostName+"（"+norm+"）")
 		})
 	}()
+}
+
+func (a *App) recordRemoteHistory(addr, fp, hostName string) {
+	cur := a.rcHistory.Peek()
+	next := make([]RemoteHistoryEntry, 0, len(cur)+1)
+	next = append(next, RemoteHistoryEntry{
+		Addr:        addr,
+		Fingerprint: fp,
+		HostName:    hostName,
+		LastAt:      time.Now().Format("01-02 15:04"),
+	})
+	for _, e := range cur {
+		if strings.EqualFold(e.Addr, addr) {
+			continue
+		}
+		next = append(next, e)
+		if len(next) >= 8 {
+			break
+		}
+	}
+	a.rcHistory.Set(next)
+	_ = saveRemoteHistory(a.rcHistoryPath, next)
+}
+
+// ApplyRemoteHistory populates the remote connect form from a saved history entry.
+func (a *App) ApplyRemoteHistory(e RemoteHistoryEntry) {
+	a.rcTargetAddr.Set(e.Addr)
+	a.rcTargetFP.Set(e.Fingerprint)
+	a.rcErrorMsg.Set("")
+	a.showNotice(LogInfo, "已填入历史设备："+e.Addr+"，请输入验证码连接")
+}
+
+// RemoveRemoteHistory deletes a saved entry from the recent connection history.
+func (a *App) RemoveRemoteHistory(addr string) {
+	cur := a.rcHistory.Peek()
+	var next []RemoteHistoryEntry
+	for _, e := range cur {
+		if !strings.EqualFold(e.Addr, addr) {
+			next = append(next, e)
+		}
+	}
+	if next == nil {
+		next = []RemoteHistoryEntry{}
+	}
+	a.rcHistory.Set(next)
+	_ = saveRemoteHistory(a.rcHistoryPath, next)
+}
+
+func (a *App) localRemoteBundle() string {
+	ep := a.localDirectEndpoint()
+	pwd := a.rcHostPassword.Peek()
+	fp := a.rcHostFP.Peek()
+	if fp != "" {
+		return fmt.Sprintf("直连地址：%s\n访问验证码：%s\n设备指纹：%s", ep, pwd, fp)
+	}
+	return fmt.Sprintf("直连地址：%s\n访问验证码：%s", ep, pwd)
 }
 
 // DisconnectRemote closes the active in-app remote viewing session.

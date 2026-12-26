@@ -135,8 +135,13 @@ func (a *App) cleanerHero() {
 					if a.cleanTotalFiles.Get() == 0 {
 						return "未发现可清理的垃圾文件，系统非常干净。"
 					}
-					return fmt.Sprintf("共发现 %d 个文件（%s），已选中 %d 个（%s）。",
-						a.cleanTotalFiles.Get(), cleaner.FormatBytes(a.cleanTotalSize.Get()),
+					stamp := a.cleanLastScanAt.Get()
+					prefix := ""
+					if stamp != "" {
+						prefix = "上次扫描 " + stamp + " · "
+					}
+					return fmt.Sprintf("%s共发现 %d 个文件（%s），已选中 %d 个（%s）。",
+						prefix, a.cleanTotalFiles.Get(), cleaner.FormatBytes(a.cleanTotalSize.Get()),
 						a.cleanSelFiles.Get(), cleaner.FormatBytes(a.cleanSelSize.Get()))
 				case "done":
 					return fmt.Sprintf("本次共删除 %d 个文件，跳过 %d 个占用或无权限文件。",
@@ -219,8 +224,9 @@ func (a *App) cleanerHero() {
 }
 
 func (a *App) cleanerToolbar() {
-	ui.Box().BaseStyle(rowBase, s.Gap(12), s.Padding(0, 4), s.Wrap(true)).Style(fillW).Children(func() {
+	ui.Box().BaseStyle(rowBase, s.Gap(10), s.Padding(0, 4), s.Wrap(true)).Style(fillW).Children(func() {
 		choice.Segments("清理项筛选", []string{"全部", "安全", "谨慎", "有垃圾"}, a.cleanFilter)
+		ui.TextInput(a.cleanQuery).Placeholder("搜索类别或路径…").Label("搜索清理项").Style(s.Width(190))
 		ui.Box().Style(flexGrow)
 		kit.Muted(func() string {
 			return fmt.Sprintf("已勾选 %d / %d 类", a.cleanSelCount.Get(), len(a.cleanItems.Get()))
@@ -371,6 +377,9 @@ func (a *App) cleanTargetCard(initial CleanTargetView) ui.Element {
 				}
 				return fmt.Sprintf("%d 个文件", initial.Files)
 			}).Style(s.FontSize(kit.Rem(0.76)))
+			button.Ghost("打开目录", func() {
+				a.OpenCleanPath(initial.PathSummary)
+			})
 		})
 	})
 }

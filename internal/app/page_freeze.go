@@ -1,6 +1,7 @@
 package app
 
 import (
+	"fmt"
 	"runtime"
 
 	"github.com/ELY-Open-Source/CrychicUI/button"
@@ -68,7 +69,7 @@ func (a *App) freezePage() {
 							return "冰点还原 · 已解冻"
 						}
 					}).Style(bold, s.FontSize(kit.Rem(1.55)))
-					kit.Chip("界面预览 · 待移植后端", s.Palette.TextMuted)
+					kit.Chip("界面预览 · 待接入驱动", s.Palette.TextMuted)
 				})
 
 				kit.Muted(freezeBackendHint()).Style(s.FontSize(kit.Rem(0.9)))
@@ -110,14 +111,29 @@ func (a *App) freezePage() {
 			})
 
 			floatCard().Style(s.Grow(1), s.MinWidth(0)).Children(func() {
-				kit.CardHead("folder-plus", "还原排除目录", func() {
-					button.Ghost("添加目录", func() {
-						a.showNotice(LogInfo, "排除目录配置将在移植还原后端后生效")
+				kit.CardHead("folder-plus", "还原排除目录", nil)
+				ui.Column().BaseStyle(colBase, s.Gap(10), s.Padding(16)).Style(fillW).Children(func() {
+					ui.Box().BaseStyle(rowBase, s.Gap(8)).Style(fillW).Children(func() {
+						ui.TextInput(a.freezeNewExclusion).Placeholder(a.freezeDefaultExclusion()).Label("新增排除目录").Style(flexGrow)
+						button.Solid("添加", a.AddFreezeExclusion)
 					})
-				})
-				ui.Column().BaseStyle(colBase, s.Gap(8), s.Padding(16)).Style(fillW).Children(func() {
-					a.freezeExclusionItem(a.freezeDefaultExclusion(), "重启后仍保留数据")
-					kit.Muted("接入私有仓库后端后，将支持自定义排除路径与基准点快照管理。").Style(s.FontSize(kit.Rem(0.78)))
+					ui.DynamicOn(func() string {
+						items := a.freezeExclusions.Get()
+						return fmt.Sprintf("%d|%v", len(items), items)
+					}, func(_ string) {
+						items := a.freezeExclusions.Peek()
+						if len(items) == 0 {
+							kit.Muted("暂未配置排除目录。").Style(s.FontSize(kit.Rem(0.8)))
+							return
+						}
+						ui.Column().BaseStyle(colBase, s.Gap(6)).Style(fillW).Children(func() {
+							for _, ex := range items {
+								path := ex
+								a.freezeExclusionItem(path, "重启后仍保留数据")
+							}
+						})
+					})
+					kit.Muted("系统还原驱动接入后，将按此列表自动保留数据目录与快照。").Style(s.FontSize(kit.Rem(0.76)))
 				})
 			})
 		})
@@ -182,6 +198,7 @@ func (a *App) freezeExclusionItem(path, note string) {
 			kit.Muted(note).Style(s.FontSize(kit.Rem(0.74)), single)
 		})
 		kit.Chip("保留", s.Palette.Success)
+		button.Ghost("移除", func() { a.RemoveFreezeExclusion(path) })
 	})
 }
 

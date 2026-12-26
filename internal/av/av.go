@@ -51,6 +51,43 @@ type ScanResult struct {
 	DurationMs   int64
 }
 
+// ScanProgress reports live progress while a scan traverses local files.
+type ScanProgress struct {
+	ScannedFiles int
+	MaxFiles     int
+	BytesScanned uint64
+	ThreatsFound int
+	CurrentPath  string
+}
+
+// QuarantineItem describes a threat file safely isolated inside the quarantine vault.
+type QuarantineItem struct {
+	ID            string `json:"id"`
+	ThreatName    string `json:"threat_name"`
+	OrigPath      string `json:"orig_path"`
+	SizeBytes     int64  `json:"size_bytes"`
+	SHA256        string `json:"sha256"`
+	QuarantinedAt string `json:"quarantined_at"`
+}
+
+// ProgressScanner is optionally implemented by engines that emit live scan progress.
+type ProgressScanner interface {
+	ScanWithProgress(ctx context.Context, typ ScanType, targetPath string, onProgress func(ScanProgress)) (ScanResult, error)
+}
+
+// QuarantineManager is optionally implemented by engines backed by a local quarantine vault.
+type QuarantineManager interface {
+	QuarantineThreat(origPath, threatName string) (QuarantineItem, error)
+	ListQuarantine() ([]QuarantineItem, error)
+	RestoreQuarantine(id string) (string, error)
+	DeleteQuarantine(id string) error
+}
+
+// RuleURLUpdater is optionally implemented by engines that fetch SHA-256-verified updates from a server.
+type RuleURLUpdater interface {
+	UpdateSignaturesFromURL(ctx context.Context, serverBaseURL string) (string, error)
+}
+
 // Runner abstracts external command execution for deterministic unit tests.
 type Runner interface {
 	Run(ctx context.Context, exe string, args []string) (stdout, stderr []byte, exitCode int, err error)

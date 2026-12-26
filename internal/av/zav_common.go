@@ -7,10 +7,12 @@ import (
 	"crypto/sha256"
 	_ "embed"
 	"encoding/hex"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
 	"io/fs"
+	"net/http"
 	"os"
 	"path/filepath"
 	"runtime"
@@ -79,6 +81,8 @@ type ZavEngine struct {
 	eng     uintptr
 	dbPath  string
 	version string
+	ruleVer string
+	vault   *QuarantineVault
 	initErr error
 	threats []Threat
 	closed  bool
@@ -86,7 +90,7 @@ type ZavEngine struct {
 
 // NewZav creates the built-in in-process Zig zav antivirus engine.
 func NewZav() *ZavEngine {
-	return &ZavEngine{}
+	return &ZavEngine{vault: NewQuarantineVault("")}
 }
 
 func (z *ZavEngine) Name() string { return "内置查杀引擎" }
@@ -158,13 +162,19 @@ func (z *ZavEngine) Status(context.Context) Status {
 			Detail:     err.Error(),
 		}
 	}
+	sigVer := "v" + z.version
+	sigDesc := zavBuiltInRuleDesc
+	if z.ruleVer != "" {
+		sigVer = z.ruleVer
+		sigDesc = "已同步规则库版本"
+	}
 	return Status{
 		EngineName:       z.Name(),
 		Available:        true,
 		Enabled:          true,
 		RealTime:         false,
-		SignatureVersion: "v" + z.version,
-		SignatureUpdated: zavBuiltInRuleDesc,
+		SignatureVersion: sigVer,
+		SignatureUpdated: sigDesc,
 		ThreatsCount:     len(z.threats),
 		Detail:           "本地查杀引擎已就绪，可随时执行扫描",
 	}
@@ -193,6 +203,11 @@ func (z *ZavEngine) ScanBuffer(data []byte) (verdict uint32, signature string, e
 }
 
 func (z *ZavEngine) Scan(ctx context.Context, typ ScanType, targetPath string) (ScanResult, error) {
+	return z.ScanWithProgress(ctx, typ, targetPath, nil)
+}
+
+// ScanWithProgress runs a real local scan while emitting throttled live progress updates.
+func (z *ZavEngine) ScanWithProgress(ctx context.Context, typ ScanType, targetPath string, onProgress func(ScanProgress)) (ScanResult, error) {
 	z.mu.Lock()
 	if err := z.ensureInitLocked(); err != nil {
 		z.mu.Unlock()
@@ -231,12 +246,30 @@ func (z *ZavEngine) Scan(ctx context.Context, typ ScanType, targetPath string) (
 	defer lib.ScratchFree(scratch)
 
 	start := time.Now()
+	lastReport := time.Time{}
 	var scanned int
 	var bytesTotal uint64
 	var found []Threat
 	maxFiles := 4000
 	if typ == ScanFull {
 		maxFiles = 20000
+	}
+
+	report := func(curPath string, force bool) {
+		if onProgress == nil {
+			return
+		}
+		if !force && time.Since(lastReport) < 80*time.Millisecond {
+			return
+		}
+		lastReport = time.Now()
+		onProgress(ScanProgress{
+			ScannedFiles: scanned,
+			MaxFiles:     maxFiles,
+			BytesScanned: bytesTotal,
+			ThreatsFound: len(found),
+			CurrentPath:  curPath,
+		})
 	}
 
 	for _, root := range roots {
@@ -248,6 +281,7 @@ func (z *ZavEngine) Scan(ctx context.Context, typ ScanType, targetPath string) (
 			continue
 		}
 		scanOne := func(p string) {
+			report(p, false)
 			var res zavResult
 			res.Size = uint32(unsafe.Sizeof(zavResult{}))
 			rc := lib.ScanPath(scratch, p, zavScanDefault, &res)
@@ -263,10 +297,11 @@ func (z *ZavEngine) Scan(ctx context.Context, typ ScanType, targetPath string) (
 				}
 				found = append(found, Threat{
 					Name:     sig,
-					Status:   "已检测",
+					Status:   "待处理",
 					Resource: p,
 					Time:     time.Now().Format("2006-01-02 15:04"),
 				})
+				report(p, true)
 			}
 		}
 
@@ -296,6 +331,7 @@ func (z *ZavEngine) Scan(ctx context.Context, typ ScanType, targetPath string) (
 		})
 	}
 
+	report("", true)
 	dur := time.Since(start).Milliseconds()
 	if len(found) > 0 {
 		z.mu.Lock()
@@ -326,7 +362,24 @@ func (z *ZavEngine) Scan(ctx context.Context, typ ScanType, targetPath string) (
 	}, nil
 }
 
-func (z *ZavEngine) UpdateSignatures(context.Context) (string, error) {
+func (z *ZavEngine) UpdateSignatures(ctx context.Context) (string, error) {
+	return z.UpdateSignaturesFromURL(ctx, "")
+}
+
+// UpdateSignaturesFromURL fetches and verifies a SHA-256-checked rule release from serverBaseURL
+// when provided, falling back cleanly to a local main.zavdb reload if present.
+func (z *ZavEngine) UpdateSignaturesFromURL(ctx context.Context, serverBaseURL string) (string, error) {
+	serverBaseURL = strings.TrimRight(strings.TrimSpace(serverBaseURL), "/")
+	if serverBaseURL != "" {
+		msg, err := z.fetchAndReloadRule(ctx, serverBaseURL)
+		if err == nil && msg != "" {
+			return msg, nil
+		}
+		if err != nil {
+			return "", err
+		}
+	}
+
 	z.mu.Lock()
 	defer z.mu.Unlock()
 	if err := z.ensureInitLocked(); err != nil {
@@ -335,12 +388,158 @@ func (z *ZavEngine) UpdateSignatures(context.Context) (string, error) {
 	custom := filepath.Join(zavCacheDir(), "main.zavdb")
 	if st, err := os.Stat(custom); err == nil && !st.IsDir() {
 		if rc := z.lib.EngineReload(z.eng, custom); rc != 0 {
-			return "", fmt.Errorf("热重载自定义特征库失败（状态码 %d）", rc)
+			return "", fmt.Errorf("重载本地规则库失败（状态码 %d）", rc)
 		}
 		z.dbPath = custom
-		return "已热重载本地更新的特征库：" + custom, nil
+		return "已加载本地更新的规则库", nil
 	}
-	return "当前基础规则库已就绪；更新包可放置于 " + zavCacheDir() + " 后自动加载", nil
+	if serverBaseURL != "" {
+		return "当前已使用最新规则库，暂未发布线上更新", nil
+	}
+	return "当前基础规则库已就绪；接入集控服务后可自动同步线上更新", nil
+}
+
+func (z *ZavEngine) fetchAndReloadRule(ctx context.Context, baseURL string) (string, error) {
+	client := &http.Client{Timeout: 30 * time.Second}
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, baseURL+"/api/v1/rules/latest?channel=stable", nil)
+	if err != nil {
+		return "", err
+	}
+	resp, err := client.Do(req)
+	if err != nil {
+		return "", fmt.Errorf("检查规则更新失败：%w", err)
+	}
+	defer resp.Body.Close()
+	if resp.StatusCode != http.StatusOK {
+		return "", fmt.Errorf("规则更新服务返回异常（%d）", resp.StatusCode)
+	}
+	var payload struct {
+		Release *struct {
+			Version     string `json:"version"`
+			SHA256      string `json:"sha256"`
+			DownloadURL string `json:"download_url"`
+		} `json:"release"`
+	}
+	if err := json.NewDecoder(io.LimitReader(resp.Body, 1<<20)).Decode(&payload); err != nil {
+		return "", fmt.Errorf("解析规则更新信息失败：%w", err)
+	}
+	if payload.Release == nil || strings.TrimSpace(payload.Release.DownloadURL) == "" {
+		return "", nil
+	}
+	rel := payload.Release
+	wantHash := strings.ToLower(strings.TrimSpace(rel.SHA256))
+	if len(wantHash) != 64 {
+		return "", errors.New("规则库校验值格式无效，已中止更新")
+	}
+
+	z.mu.Lock()
+	curVer := z.ruleVer
+	z.mu.Unlock()
+	if curVer != "" && curVer == rel.Version {
+		return "当前规则库已是最新版本（" + rel.Version + "）", nil
+	}
+
+	dlReq, err := http.NewRequestWithContext(ctx, http.MethodGet, rel.DownloadURL, nil)
+	if err != nil {
+		return "", err
+	}
+	dlResp, err := client.Do(dlReq)
+	if err != nil {
+		return "", fmt.Errorf("下载规则库失败：%w", err)
+	}
+	defer dlResp.Body.Close()
+	if dlResp.StatusCode != http.StatusOK {
+		return "", fmt.Errorf("下载规则库返回异常（%d）", dlResp.StatusCode)
+	}
+	data, err := io.ReadAll(io.LimitReader(dlResp.Body, 64<<20))
+	if err != nil {
+		return "", fmt.Errorf("读取规则库数据失败：%w", err)
+	}
+	sum := sha256.Sum256(data)
+	if hex.EncodeToString(sum[:]) != wantHash {
+		return "", errors.New("规则库完整性校验未通过，已拒绝加载")
+	}
+
+	dir := zavCacheDir()
+	if err := os.MkdirAll(dir, 0o755); err != nil {
+		return "", err
+	}
+	dest := filepath.Join(dir, "main.zavdb")
+	tmp := dest + ".tmp"
+	if err := os.WriteFile(tmp, data, 0o600); err != nil {
+		return "", err
+	}
+
+	z.mu.Lock()
+	defer z.mu.Unlock()
+	if err := z.ensureInitLocked(); err != nil {
+		_ = os.Remove(tmp)
+		return "", err
+	}
+	if rc := z.lib.EngineReload(z.eng, tmp); rc != 0 {
+		_ = os.Remove(tmp)
+		return "", fmt.Errorf("新规则库加载失败（状态码 %d）", rc)
+	}
+	if err := os.Rename(tmp, dest); err != nil {
+		_ = os.Remove(tmp)
+		return "", err
+	}
+	z.dbPath = dest
+	z.ruleVer = rel.Version
+	return "规则库已更新至 " + rel.Version, nil
+}
+
+// QuarantineThreat moves a detected file into the local quarantine vault and updates its status.
+func (z *ZavEngine) QuarantineThreat(origPath, threatName string) (QuarantineItem, error) {
+	z.mu.Lock()
+	if z.vault == nil {
+		z.vault = NewQuarantineVault("")
+	}
+	vault := z.vault
+	z.mu.Unlock()
+
+	item, err := vault.Quarantine(origPath, threatName)
+	if err != nil {
+		return QuarantineItem{}, err
+	}
+	z.mu.Lock()
+	for i := range z.threats {
+		if z.threats[i].Resource == origPath {
+			z.threats[i].Status = "已隔离"
+		}
+	}
+	z.mu.Unlock()
+	return item, nil
+}
+
+func (z *ZavEngine) ListQuarantine() ([]QuarantineItem, error) {
+	z.mu.Lock()
+	if z.vault == nil {
+		z.vault = NewQuarantineVault("")
+	}
+	vault := z.vault
+	z.mu.Unlock()
+	return vault.List()
+}
+
+func (z *ZavEngine) RestoreQuarantine(id string) (string, error) {
+	z.mu.Lock()
+	if z.vault == nil {
+		z.vault = NewQuarantineVault("")
+	}
+	vault := z.vault
+	z.mu.Unlock()
+	return vault.Restore(id)
+}
+
+func (z *ZavEngine) DeleteQuarantine(id string) error {
+	z.mu.Lock()
+	if z.vault == nil {
+		z.vault = NewQuarantineVault("")
+	}
+	vault := z.vault
+	z.mu.Unlock()
+	return vault.Delete(id)
 }
 
 func (z *ZavEngine) ListThreats(context.Context) ([]Threat, error) {

@@ -3,8 +3,11 @@ package app
 import (
 	"fmt"
 	"math"
+	"slices"
+	"sort"
 
 	"github.com/ELY-Open-Source/CrychicUI/button"
+	"github.com/ELY-Open-Source/CrychicUI/choice"
 	"github.com/ELY-Open-Source/CrychicUI/display"
 	"github.com/ELY-Open-Source/CrychicUI/feedback"
 	"github.com/ELY-Open-Source/CrychicUI/kit"
@@ -78,6 +81,33 @@ func (a *App) devicePage() {
 			a.perfChartCard("CPU 使用率趋势", a.cpuHistory, s.Palette.Accent)
 			a.perfChartCard("内存使用率趋势", a.memHistory, s.Palette.Success)
 		})
+
+		// Live network & disk throughput strip
+		ui.Box().BaseStyle(rowBase, s.Gap(16)).Style(fillW).Children(func() {
+			a.perfRateCard("wifi", "网络下行", func() string {
+				return formatRateBps(info().NetDownBps)
+			}, "实时接收速率", s.Palette.Accent)
+			a.perfRateCard("upload", "网络上行", func() string {
+				return formatRateBps(info().NetUpBps)
+			}, "实时发送速率", s.Palette.Success)
+			a.perfRateCard("hard-drive", "磁盘读取", func() string {
+				d := info()
+				if !d.DiskIOAvailable {
+					return "暂不可用"
+				}
+				return formatRateBps(d.DiskReadBps)
+			}, "系统盘读速率", s.Palette.Accent)
+			a.perfRateCard("save", "磁盘写入", func() string {
+				d := info()
+				if !d.DiskIOAvailable {
+					return "暂不可用"
+				}
+				return formatRateBps(d.DiskWriteBps)
+			}, "系统盘写速率", s.Palette.Warning)
+		})
+
+		// Top processes card
+		a.perfProcessCard()
 
 		// Hardware & Storage + Enrollment summary row
 		ui.Box().BaseStyle(s.Direction(s.Horizontal), s.Align(s.Start), s.Gap(16)).Style(fillW).Children(func() {
@@ -221,6 +251,82 @@ func (a *App) perfChartCard(title string, series *ui.Signal[[]float64], color s.
 					series.Get()
 					canvas.Repaint()
 				})
+			})
+		})
+	})
+}
+
+func (a *App) perfRateCard(iconName, label string, valFn func() string, sub string, tone s.Color) {
+	floatCard().BaseStyle(rowBase, s.Gap(12), s.Padding(12, 16)).Style(flexGrow, s.MinWidth(0)).Children(func() {
+		iconTile(iconName, tone)
+		ui.Column().BaseStyle(colBase, s.Gap(2)).Style(flexGrow).Children(func() {
+			kit.Muted(label).Style(s.FontSize(kit.Rem(0.76)), single)
+			kit.Numeric(valFn).Style(bold, s.FontSize(kit.Rem(1.06)), single)
+			kit.Muted(sub).Style(s.FontSize(kit.Rem(0.7)), single)
+		})
+	})
+}
+
+func (a *App) perfProcessCard() {
+	floatCard().Style(fillW).Children(func() {
+		kit.CardHead("activity", "进程占用排行", func() {
+			choice.Segments("排行方式", []string{"按内存", "按 CPU"}, a.perfProcSort)
+		})
+		ui.DynamicOn(func() string {
+			procs := a.hostInfo.Get().TopProcesses
+			if len(procs) == 0 {
+				return "empty"
+			}
+			first := procs[0]
+			return fmt.Sprintf("%s|%d|%d|%.1f", a.perfProcSort.Get(), len(procs), first.PID, first.CPUPct)
+		}, func(_ string) {
+			raw := a.hostInfo.Peek().TopProcesses
+			if len(raw) == 0 {
+				ui.Box().BaseStyle(s.Padding(16)).Children(func() {
+					kit.Muted("正在采样进程占用数据…").Style(s.FontSize(kit.Rem(0.82)))
+				})
+				return
+			}
+			procs := slices.Clone(raw)
+			byCPU := a.perfProcSort.Peek() == "按 CPU"
+			if byCPU {
+				sort.Slice(procs, func(i, j int) bool {
+					if procs[i].CPUPct != procs[j].CPUPct {
+						return procs[i].CPUPct > procs[j].CPUPct
+					}
+					return procs[i].MemBytes > procs[j].MemBytes
+				})
+			} else {
+				sort.Slice(procs, func(i, j int) bool { return procs[i].MemBytes > procs[j].MemBytes })
+			}
+			if len(procs) > 6 {
+				procs = procs[:6]
+			}
+			totalMem := a.hostInfo.Peek().TotalMem
+			ui.Column().BaseStyle(colBase, s.Gap(6), s.Padding(12, 16, 14, 16)).Style(fillW).Children(func() {
+				for _, p := range procs {
+					share := 0.0
+					if byCPU {
+						share = math.Min(1, p.CPUPct/100.0)
+					} else if totalMem > 0 {
+						share = math.Min(1, float64(p.MemBytes)/float64(totalMem))
+					}
+					ui.Box().BaseStyle(rowBase, s.Gap(12), s.Padding(6, 8)).Style(
+						fillW,
+						s.Radius(kit.Radius(0.8)),
+						s.Background(s.Palette.Surface.Alpha(0.55)),
+					).Children(func() {
+						ui.Text(p.Name).Style(bold, s.FontSize(kit.Rem(0.86)), s.Width(210), single)
+						kit.Muted(fmt.Sprintf("PID %d", p.PID)).Style(s.FontSize(kit.Rem(0.74)), s.Width(76), noShrink)
+						ui.Box().Style(flexGrow, s.MaxWidth(280)).Children(func() {
+							v := share
+							feedback.ProgressBar(p.Name, func() float64 { return v })
+						})
+						ui.Box().Style(flexGrow)
+						kit.Numeric(fmt.Sprintf("CPU %.1f%%", p.CPUPct)).Style(s.FontSize(kit.Rem(0.8)), s.Width(86), noShrink)
+						kit.Numeric(cleaner.FormatBytes(int64(p.MemBytes))).Style(bold, s.FontSize(kit.Rem(0.82)), s.Width(82), noShrink)
+					})
+				}
 			})
 		})
 	})
