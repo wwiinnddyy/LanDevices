@@ -4,7 +4,6 @@ import (
 	"fmt"
 
 	"github.com/ELY-Open-Source/CrychicUI/button"
-	"github.com/ELY-Open-Source/CrychicUI/choice"
 	"github.com/ELY-Open-Source/CrychicUI/feedback"
 	"github.com/ELY-Open-Source/CrychicUI/kit"
 	s "github.com/egoist/mygo/style"
@@ -100,8 +99,7 @@ func (a *App) policyCard(id string) ui.Element {
 				})
 				kit.Muted("策略来源："+p.Source).Style(s.FontSize(kit.Rem(0.76)), single)
 			})
-			sw := choice.LabeledSwitch("开关"+p.Title, on, choice.LabeledSwitchOptions{On: "开", Off: "关"})
-			sw.OnChange(func() {
+			cleanSwitch("开关"+p.Title, on, func() {
 				a.TogglePolicy(id, on.Peek())
 			})
 		})

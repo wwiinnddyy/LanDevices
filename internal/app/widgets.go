@@ -1,10 +1,21 @@
 package app
 
 import (
+	"time"
+
 	"github.com/ELY-Open-Source/CrychicUI/icon"
 	"github.com/ELY-Open-Source/CrychicUI/kit"
+	"github.com/ELY-Open-Source/CrychicUI/sound"
 	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
+)
+
+var (
+	svgCheckMark = ui.MustParseSVG([]byte(`<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 12 12" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M2.2 6.3L4.8 8.9L9.8 3.2"/></svg>`))
+	chkBoxBase   = s.Of(s.Direction(s.Horizontal), s.Align(s.Center), s.Justify(s.Center), s.Size(18, 18), s.NoShrink(true))
+	swTrackBase  = s.Of(s.Direction(s.Horizontal), s.Align(s.Center), s.Size(44, 24), s.Padding(2), s.NoShrink(true))
+	swKnobBase   = s.Of(s.Size(20, 20), s.NoShrink(true))
+	ctlEase      = ui.Animate(&ui.Transition{Animation: ui.Animation{Duration: 150 * time.Millisecond, Ease: ui.EaseOut}, Colors: true, Pose: true})
 )
 
 var (
@@ -106,13 +117,84 @@ func floatHeroCard() ui.Element {
 }
 
 func kpiCard(iconName, label string, value func() string, sub func() string, ink s.Color) ui.Element {
-	card := kit.Lift(floatCard()).BaseStyle(cardPadBase, s.Gap(8)).Style(flexGrow)
+	card := kit.Lift(floatCard()).BaseStyle(colBase, s.Gap(6), s.Padding(14, 16)).Style(flexGrow)
 	return card.Children(func() {
 		ui.Box().BaseStyle(rowBase, s.Gap(8)).Style(fillW).Children(func() {
 			iconTile(iconName, ink)
-			kit.Muted(label).Style(s.FontSize(kit.Rem(0.85)), flexGrow, single)
+			kit.Muted(label).Style(s.FontSize(kit.Rem(0.84)), flexGrow, single)
 		})
-		kit.Numeric(value).Style(bold, s.FontSize(kit.Rem(1.65)))
-		kit.Muted(sub).Style(s.FontSize(kit.Rem(0.78)), single)
+		kit.Numeric(value).Style(bold, s.FontSize(kit.Rem(1.5)))
+		kit.Muted(sub).Style(s.FontSize(kit.Rem(0.76)), single)
+	})
+}
+
+// cleanCheckbox renders a crisp standalone checkbox without duplicate visible text.
+func cleanCheckbox(a11yLabel string, checked *ui.Signal[bool], onChange func()) ui.Element {
+	root := ui.CheckboxBase(checked).Label(a11yLabel).BaseStyle(rowBase, s.Justify(s.Center), s.Size(24, 24), noShrink).
+		OnChange(func() {
+			sound.Play(sound.Toggle)
+			if onChange != nil {
+				onChange()
+			}
+		})
+	return root.Children(func() {
+		ui.Box().BaseStyle(chkBoxBase).Style(
+			ctlEase,
+			s.Radius(5),
+			s.BorderWidth(1.5),
+			s.BorderColor(func() s.Color {
+				if checked.Get() {
+					return s.Palette.Accent
+				}
+				return s.Palette.BorderStrong
+			}),
+			s.Background(func() s.Color {
+				if checked.Get() {
+					return s.Palette.Accent
+				}
+				return s.Palette.Background
+			}),
+			s.TextColor(s.Palette.AccentText),
+		).Children(func() {
+			ui.Show(checked.Get, func() {
+				ui.Icon(svgCheckMark).Style(s.Size(12, 12), noShrink)
+			})
+		})
+	})
+}
+
+// cleanSwitch renders a compact pill switch without repeating the adjacent row title.
+func cleanSwitch(a11yLabel string, on *ui.Signal[bool], onChange func()) ui.Element {
+	root := ui.SwitchBase(on).Label(a11yLabel).BaseStyle(rowBase, noShrink).
+		OnChange(func() {
+			sound.Play(sound.Toggle)
+			if onChange != nil {
+				onChange()
+			}
+		})
+	return root.Children(func() {
+		ui.Box().BaseStyle(swTrackBase).Style(
+			ctlEase,
+			s.Radius(999),
+			s.Background(func() s.Color {
+				if on.Get() {
+					return s.Palette.Accent
+				}
+				return s.Palette.BorderStrong
+			}),
+		).Children(func() {
+			ui.Box().BaseStyle(swKnobBase).Style(
+				ctlEase,
+				s.Radius(999),
+				s.Background(s.Hex("#FFFFFF")),
+				s.Shadow(s.BoxShadow{Y: 1, Blur: 3, Color: s.RGBA(0, 0, 0, 0.22)}),
+				s.X(func() float32 {
+					if on.Get() {
+						return 20
+					}
+					return 0
+				}),
+			)
+		})
 	})
 }

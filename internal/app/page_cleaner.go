@@ -49,25 +49,29 @@ func (a *App) cleanerPage() {
 }
 
 func (a *App) cleanerHero() {
-	floatHeroCard().BaseStyle(s.Direction(s.Horizontal), s.Align(s.Center), s.Gap(24), s.Padding(24)).Style(fillW).Children(func() {
+	floatHeroCard().BaseStyle(s.Direction(s.Horizontal), s.Align(s.Center), s.Gap(24), s.Padding(20, 24)).Style(fillW).Children(func() {
 		// Left visual centerpiece driven by current cleaner phase.
-		ui.Box().BaseStyle(rowBase, s.Justify(s.Center), s.Size(112, 112), noShrink).Children(func() {
+		ui.Box().BaseStyle(colBase, s.Align(s.Center), s.Justify(s.Center), s.Size(104, 104), noShrink).Children(func() {
 			ui.DynamicOn(a.cleanPhase.Get, func(phase string) {
 				switch phase {
 				case "scanning", "cleaning":
 					ui.Column().BaseStyle(colBase, s.Align(s.Center), s.Gap(6)).Children(func() {
-						feedback.ProgressRing("垃圾处理进度", a.cleanProgress.Get, feedback.ProgressRingOptions{Format: "%.0f%%"})
-						feedback.OrbitLoader("正在处理").Style(s.Size(20, 20))
+						feedback.ProgressRing("垃圾处理进度", a.cleanProgress.Get, feedback.ProgressRingOptions{Format: "%.0f%%"}).Style(s.Size(76, 76))
+						ui.Box().BaseStyle(rowBase, s.Gap(6)).Children(func() {
+							feedback.OrbitLoader("正在处理").Style(s.Size(14, 14))
+							kit.Muted("处理中").Style(s.FontSize(kit.Rem(0.74)))
+						})
 					})
 				case "done":
-					ui.Column().BaseStyle(colBase, s.Align(s.Center), s.Gap(4)).Children(func() {
-						ui.Box().BaseStyle(rowBase, s.Justify(s.Center), s.Size(76, 76)).Style(
+					ui.Column().BaseStyle(colBase, s.Align(s.Center), s.Gap(6)).Children(func() {
+						ui.Box().BaseStyle(rowBase, s.Justify(s.Center), s.Size(74, 74)).Style(
 							s.Radius(999),
 							s.Background(s.Palette.Success.Alpha(0.12)),
 							s.TextColor(s.Palette.Success),
 						).Children(func() {
-							ui.Icon(icon.Must("circle-check")).Style(s.Size(36, 36))
+							ui.Icon(icon.Must("circle-check")).Style(s.Size(34, 34))
 						})
+						kit.Muted("已完成").Style(s.FontSize(kit.Rem(0.74)))
 					})
 				case "scanned":
 					ratio := func() float64 {
@@ -84,13 +88,16 @@ func (a *App) cleanerHero() {
 						}
 						return r
 					}
-					feedback.ProgressRing("选中占比", ratio, feedback.ProgressRingOptions{Format: "%.0f%%"})
+					ui.Column().BaseStyle(colBase, s.Align(s.Center), s.Gap(6)).Children(func() {
+						feedback.ProgressRing("选中占比", ratio, feedback.ProgressRingOptions{Format: "%.0f%%"}).Style(s.Size(76, 76))
+						kit.Muted("已选占比").Style(s.FontSize(kit.Rem(0.74)))
+					})
 				default:
 					ui.Box().BaseStyle(rowBase, s.Justify(s.Center), s.Size(80, 80)).Style(
 						s.Radius(999),
-						s.Background(s.Palette.Accent.Alpha(0.12)),
+						s.Background(s.Palette.Accent.Alpha(0.1)),
 						s.BorderWidth(1),
-						s.BorderColor(s.Palette.Accent.Alpha(0.28)),
+						s.BorderColor(s.Palette.Accent.Alpha(0.26)),
 						s.TextColor(s.Palette.Accent),
 					).Children(func() {
 						ui.Icon(icon.Must("trash-2")).Style(s.Size(34, 34))
@@ -281,7 +288,7 @@ func (a *App) cleanTargetCard(initial CleanTargetView) ui.Element {
 		riskInk = s.Palette.Warning
 	}
 
-	card := kit.Lift(floatCard()).BaseStyle(rowBase, s.Gap(14), s.Padding(14, 18)).Style(
+	card := kit.Lift(floatCard()).BaseStyle(rowBase, s.Gap(12), s.Padding(12, 18)).Style(
 		fillW,
 		s.BorderColor(func() s.Color {
 			if checked.Get() {
@@ -298,8 +305,7 @@ func (a *App) cleanTargetCard(initial CleanTargetView) ui.Element {
 	)
 
 	return card.Children(func() {
-		chk := choice.Check("选择"+initial.Name, checked)
-		chk.OnChange(func() {
+		cleanCheckbox("选择"+initial.Name, checked, func() {
 			a.ToggleCleanTarget(id, checked.Peek())
 		})
 

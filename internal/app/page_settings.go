@@ -32,8 +32,7 @@ func (a *App) settingsPage() {
 						ui.Text("交互音效").Style(bold, s.FontSize(kit.Rem(0.92)))
 						kit.Muted("由 CrychicUI 实时合成，不依赖本地音频文件。").Style(s.FontSize(kit.Rem(0.8)))
 					})
-					sw := choice.LabeledSwitch("交互音效开关", a.soundEnabled, choice.LabeledSwitchOptions{On: "开", Off: "关"})
-					sw.OnChange(a.ApplySound)
+					cleanSwitch("交互音效开关", a.soundEnabled, a.ApplySound)
 				})
 
 				ui.Box().BaseStyle(rowBase, s.Gap(12)).Style(fillW).Children(func() {
@@ -81,7 +80,13 @@ func (a *App) settingsPage() {
 					})
 				})
 
-				choice.ToggleRow("启动时自动体检", "启动客户端后自动检测本机空间与防护项。", a.autoScan)
+				ui.Box().BaseStyle(rowBase, s.Gap(12)).Style(fillW).Children(func() {
+					ui.Column().BaseStyle(colBase, s.Gap(2)).Style(flexGrow).Children(func() {
+						ui.Text("启动时自动体检").Style(bold, s.FontSize(kit.Rem(0.92)))
+						kit.Muted("启动客户端后自动检测本机空间与防护项。").Style(s.FontSize(kit.Rem(0.8)))
+					})
+					cleanSwitch("启动时自动体检", a.autoScan, nil)
+				})
 			})
 		})
 

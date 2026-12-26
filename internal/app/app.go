@@ -2,7 +2,6 @@ package app
 
 import (
 	"github.com/ELY-Open-Source/CrychicUI/button"
-	"github.com/ELY-Open-Source/CrychicUI/feedback"
 	"github.com/ELY-Open-Source/CrychicUI/icon"
 	"github.com/ELY-Open-Source/CrychicUI/kit"
 	"github.com/ELY-Open-Source/CrychicUI/layout"
@@ -215,17 +214,36 @@ func (a *App) noticeStrip() {
 		if kind == "" {
 			return
 		}
-		tone := feedback.ToneInfo
+		iconName := "info"
+		toneInk := s.Palette.Accent
 		switch LogLevel(kind) {
 		case LogOK:
-			tone = feedback.ToneSuccess
+			iconName = "circle-check"
+			toneInk = s.Palette.Success
 		case LogWarn:
-			tone = feedback.ToneWarning
+			iconName = "triangle-alert"
+			toneInk = s.Palette.Warning
 		case LogErr:
-			tone = feedback.ToneDanger
+			iconName = "circle-alert"
+			toneInk = s.Palette.Danger
 		}
-		ui.Box().BaseStyle(rowBase, s.Gap(8)).Style(fillW, s.Shadow(cardShadow), s.Radius(kit.Radius(1.2))).Children(func() {
-			feedback.Alert(tone, "", a.notice.Get).Style(flexGrow)
+		bar := ui.Box().BaseStyle(rowBase, s.Gap(10), s.Padding(8, 12, 8, 14)).Style(
+			fillW,
+			s.Radius(kit.Radius(1.2)),
+			s.Background(s.Palette.Background),
+			s.BorderWidth(1),
+			s.BorderColor(toneInk.Alpha(0.35)),
+			s.Shadow(cardShadow),
+		)
+		kit.Arrive(bar, kit.From{Y: -6, Fade: 1}, 0).Children(func() {
+			ui.Box().BaseStyle(rowBase, s.Justify(s.Center), s.Size(26, 26), noShrink).Style(
+				s.Radius(999),
+				s.Background(toneInk.Alpha(0.12)),
+				s.TextColor(toneInk),
+			).Children(func() {
+				ui.Icon(icon.Must(iconName)).Style(iconXs)
+			})
+			ui.Text(a.notice.Get).Style(s.FontSize(kit.Rem(0.84)), flexGrow, single)
 			button.Ghost("关闭", func() { a.notice.Set("") })
 		})
 	})

@@ -15,14 +15,14 @@ import (
 )
 
 func (a *App) overviewPage() {
-	ui.Column().BaseStyle(colBase, s.Gap(16)).Style(fillW).Children(func() {
+	ui.Column().BaseStyle(colBase, s.Gap(12)).Style(fillW).Children(func() {
 		a.overviewHero()
 		a.overviewKPIs()
-		ui.Box().BaseStyle(s.Direction(s.Horizontal), s.Align(s.Start), s.Gap(16)).Style(fillW).Children(func() {
-			ui.Column().BaseStyle(colBase, s.Gap(16)).Style(s.Grow(3), s.MinWidth(0)).Children(func() {
+		ui.Box().BaseStyle(s.Direction(s.Horizontal), s.Align(s.Start), s.Gap(14)).Style(fillW).Children(func() {
+			ui.Column().BaseStyle(colBase, s.Gap(12)).Style(s.Grow(3), s.MinWidth(0)).Children(func() {
 				a.overviewChecksCard()
 			})
-			ui.Column().BaseStyle(colBase, s.Gap(16)).Style(s.Grow(2), s.MinWidth(320)).Children(func() {
+			ui.Column().BaseStyle(colBase, s.Gap(12)).Style(s.Grow(2), s.MinWidth(320)).Children(func() {
 				a.overviewLocalCard()
 				a.overviewRecentLogs()
 			})
@@ -31,7 +31,7 @@ func (a *App) overviewPage() {
 }
 
 func (a *App) overviewHero() {
-	floatHeroCard().BaseStyle(s.Direction(s.Horizontal), s.Align(s.Center), s.Gap(20), s.Padding(22)).Style(fillW).Children(func() {
+	floatHeroCard().BaseStyle(s.Direction(s.Horizontal), s.Align(s.Center), s.Gap(18), s.Padding(14, 18)).Style(fillW).Children(func() {
 		ui.Box().BaseStyle(s.Width(272)).Style(noShrink).Children(func() {
 			dashboard.HealthRing(func() float64 { return float64(a.healthScore.Get()) }, dashboard.HealthRingOptions{
 				Label: "本机健康评分",
@@ -169,10 +169,10 @@ func (a *App) overviewChecksCard() {
 				return s.Palette.Success
 			})
 		})
-		ui.Column().BaseStyle(colBase, s.Gap(2), s.Padding(8)).Style(fillW).Children(func() {
+		ui.Column().BaseStyle(colBase, s.Gap(2), s.Padding(6, 8)).Style(fillW).Children(func() {
 			arrive := kit.Stagger()
 			ui.For(a.checks.Get, func(c CheckItem) string { return c.ID }, func(c CheckItem) {
-				row := ui.Box().BaseStyle(rowBase, s.Gap(12), s.Padding(12)).Style(
+				row := ui.Box().BaseStyle(rowBase, s.Gap(12), s.Padding(8, 10)).Style(
 					fillW,
 					s.Radius(kit.Radius(1)),
 					s.Hover(s.Background(s.Palette.SurfaceHover)),
