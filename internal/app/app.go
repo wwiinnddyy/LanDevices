@@ -26,9 +26,18 @@ var navItems = []tabItem{
 	{ID: PageSettings, Label: "系统设置", Icon: "settings"},
 }
 
+var (
+	svgWinMin     = ui.MustParseSVG([]byte(`<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 12 12" fill="none" stroke="currentColor" stroke-width="1.35" stroke-linecap="round"><line x1="2" y1="6" x2="10" y2="6"/></svg>`))
+	svgWinMax     = ui.MustParseSVG([]byte(`<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 12 12" fill="none" stroke="currentColor" stroke-width="1.3"><rect x="2" y="2" width="8" height="8" rx="1.5"/></svg>`))
+	svgWinRestore = ui.MustParseSVG([]byte(`<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 12 12" fill="none" stroke="currentColor" stroke-width="1.2" stroke-linejoin="round"><path d="M4 3.5V2.6c0-.6.5-1.1 1.1-1.1h4.3c.6 0 1.1.5 1.1 1.1v4.3c0 .6-.5 1.1-1.1 1.1H8.5"/><rect x="1.5" y="4" width="6.5" height="6.5" rx="1.2"/></svg>`))
+	svgWinClose   = ui.MustParseSVG([]byte(`<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 12 12" fill="none" stroke="currentColor" stroke-width="1.35" stroke-linecap="round"><path d="M2.5 2.5L9.5 9.5M9.5 2.5L2.5 9.5"/></svg>`))
+	iconWinCtl    = s.Of(s.Size(12, 12), s.NoShrink(true))
+)
+
 type tabMatch struct{ of *int }
 
-// View builds the floating, card-based LanDevices client shell with a bottom floating dock.
+// View builds the floating, card-based LanDevices client shell with integrated
+// custom window controls at the top and a floating dock tab bar at the bottom.
 func (a *App) View() {
 	a.ctx = ui.Current()
 	a.applyViewTheme()
@@ -46,7 +55,7 @@ func (a *App) View() {
 		s.Overflow(s.Clip),
 		ui.GradientFill(ui.LinearGradient{From: backdropFrom, To: backdropTo, Angle: 180}),
 	).Children(func() {
-		// Scrollable card workspace fills the window so content passes cleanly behind the bottom dock.
+		// Scrollable card workspace fills the window so content passes cleanly behind floating bars.
 		layout.ScrollArea(func() {
 			ui.Column().BaseStyle(colBase, s.Align(s.Center)).Style(fillW, s.Padding(72, 24, 96, 24)).Children(func() {
 				ui.Column().BaseStyle(colBase, s.Gap(16)).Style(fillW, s.MaxWidth(1160)).Children(func() {
@@ -73,63 +82,80 @@ func (a *App) View() {
 			})
 		}).Style(filled)
 
-		// Floating top brand & utility pills
-		a.floatingTopBar(pillLook)
+		// Integrated draggable top title bar with brand pill and custom-drawn window controls.
+		a.floatingTitleBar(pillLook)
 
-		// Floating bottom pill dock (navigation tabs)
+		// Floating bottom pill dock (navigation tabs).
 		a.floatingBottomDock(pillLook)
 	})
 }
 
-func (a *App) floatingTopBar(pillLook s.Attr) {
-	ui.Box().PassThrough(true).BaseStyle(rowBase, s.Justify(s.Center), s.Padding(14, 24, 0, 24)).Style(
+func (a *App) floatingTitleBar(pillLook s.Attr) {
+	ctlBtn := s.Of(
+		s.Radius(999),
+		s.TextColor(s.Palette.TextMuted),
+		s.Hover(s.Background(s.Palette.SurfaceHover), s.TextColor(s.Palette.Text)),
+		s.Pressed(s.Background(s.Palette.SurfacePressed)),
+	)
+	closeBtn := s.Of(
+		s.Radius(999),
+		s.TextColor(s.Palette.TextMuted),
+		s.Hover(s.Background(s.Palette.Danger), s.TextColor(s.Hex("#FFFFFF"))),
+		s.Pressed(s.Background(s.Palette.Danger.Alpha(0.85)), s.TextColor(s.Hex("#FFFFFF"))),
+	)
+
+	// The full top strip drags the window (double-click toggles maximize via native titlebar hook).
+	ui.Box().DragWindow().BaseStyle(rowBase, s.Justify(s.SpaceBetween), s.Padding(12, 16, 0, 16)).Style(
 		s.Position(s.Absolute),
 		s.Top(0),
 		s.Left(0),
 		s.Right(0),
+		s.Height(56),
 	).Children(func() {
-		ui.Box().PassThrough(true).BaseStyle(rowBase, s.Gap(12)).Style(fillW, s.MaxWidth(1160)).Children(func() {
-			// Left floating brand pill
-			ui.Box().BaseStyle(rowBase, s.Gap(8), s.Padding(5, 14, 5, 6)).Style(pillLook, noShrink).Children(func() {
-				ui.Box().BaseStyle(rowBase, s.Justify(s.Center), s.Size(28, 28), noShrink).Style(
-					s.Radius(999),
-					s.Background(s.Palette.Accent),
-					s.TextColor(s.Palette.AccentText),
-				).Children(func() {
-					ui.Icon(icon.Must("shield-check")).Style(iconXs)
-				})
-				ui.Text("阑山设备").Style(bold, s.FontSize(kit.Rem(0.92)), single)
-				kit.Muted("LanDevices").Style(s.FontSize(kit.Rem(0.76)), single)
+		// Left floating brand pill
+		ui.Box().BaseStyle(rowBase, s.Gap(8), s.Padding(5, 14, 5, 6)).Style(pillLook, noShrink).Children(func() {
+			ui.Box().BaseStyle(rowBase, s.Justify(s.Center), s.Size(26, 26), noShrink).Style(
+				s.Radius(999),
+				s.Background(s.Palette.Accent),
+				s.TextColor(s.Palette.AccentText),
+			).Children(func() {
+				ui.Icon(icon.Must("shield-check")).Style(iconXs)
+			})
+			ui.Text("阑山设备").Style(bold, s.FontSize(kit.Rem(0.9)), single)
+			kit.Muted("LanDevices").Style(s.FontSize(kit.Rem(0.75)), single)
+		})
+
+		// Right integrated window controls pill
+		ui.Box().BaseStyle(rowBase, s.Gap(2), s.Padding(4)).Style(pillLook, noShrink).Children(func() {
+			ui.ButtonBase().Label("最小化").Tooltip("最小化").BaseStyle(rowBase, s.Justify(s.Center), s.Size(30, 28)).Style(ctlBtn).
+				OnClick(a.MinimizeWindow).Children(func() {
+				ui.Icon(svgWinMin).Style(iconWinCtl)
 			})
 
-			ui.Box().PassThrough(true).Style(flexGrow)
-
-			// Right floating utility pill
-			ui.Box().BaseStyle(rowBase, s.Gap(4), s.Padding(4, 6)).Style(pillLook, noShrink).Children(func() {
-				tg := button.ThemeToggle(a.darkIconState, button.ThemeToggleOptions{Label: "切换明暗主题"})
-				tg.OnChange(func() {
-					a.ToggleDarkQuick(a.darkIconState.Peek())
-				})
-				ui.ButtonBase().Label("切换音效").Checked(a.soundEnabled.Get).BaseStyle(rowBase, s.Justify(s.Center), s.Size(32, 32)).Style(
-					s.Radius(999),
-					s.TextColor(s.Palette.TextMuted),
-					s.Hover(s.Background(s.Palette.SurfaceHover), s.TextColor(s.Palette.Text)),
-				).OnClick(func() {
-					next := !a.soundEnabled.Peek()
-					a.soundEnabled.Set(next)
-					a.ApplySound()
-					if next {
-						sound.Play(sound.Tap)
+			ui.ButtonBase().Label(func() string {
+				if a.maximized.Get() {
+					return "还原窗口"
+				}
+				return "最大化"
+			}).Tooltip(func() string {
+				if a.maximized.Get() {
+					return "还原"
+				}
+				return "最大化"
+			}).BaseStyle(rowBase, s.Justify(s.Center), s.Size(30, 28)).Style(ctlBtn).
+				OnClick(a.ToggleMaximizeWindow).Children(func() {
+				ui.DynamicOn(a.maximized.Get, func(maxed bool) {
+					if maxed {
+						ui.Icon(svgWinRestore).Style(iconWinCtl)
+					} else {
+						ui.Icon(svgWinMax).Style(iconWinCtl)
 					}
-				}).Children(func() {
-					ui.DynamicOn(a.soundEnabled.Get, func(on bool) {
-						if on {
-							ui.Icon(icon.Must("volume-2")).Style(iconSm)
-						} else {
-							ui.Icon(icon.Must("volume-x")).Style(iconSm)
-						}
-					})
 				})
+			})
+
+			ui.ButtonBase().Label("关闭窗口").Tooltip("关闭").BaseStyle(rowBase, s.Justify(s.Center), s.Size(30, 28)).Style(closeBtn).
+				OnClick(a.CloseWindow).Children(func() {
+				ui.Icon(svgWinClose).Style(iconWinCtl)
 			})
 		})
 	})

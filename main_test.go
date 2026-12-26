@@ -92,13 +92,39 @@ func TestLanDevicesClientFlows(t *testing.T) {
 		Uptime:       2 * time.Hour,
 	}
 
+	var minCalls, maxCalls, closeCalls int
 	console := app.NewWithOptions(app.Options{
 		Cleaner:     cleaner.NewWithProvider(testCleanerProvider{roots: []string{tmp}}),
 		CollectInfo: func() sysinfo.Info { return fakeInfo },
+		Window: app.WindowActions{
+			Minimize:       func() { minCalls++ },
+			ToggleMaximize: func() { maxCalls++ },
+			Close:          func() { closeCalls++ },
+		},
 	})
 	tt := ui.NewTester(console.View, 1200, 780)
 	if !tt.HasText("阑山设备") || !tt.HasText("本机健康评分") {
 		t.Fatalf("overview missing expected texts: %q", tt.Texts())
+	}
+	if tt.HasText("切换明暗主题") || tt.HasText("切换音效") {
+		t.Errorf("top-right theme/sound toggles should be removed; texts=%q", tt.Texts())
+	}
+	if err := tt.Click("最小化"); err != nil {
+		t.Fatalf("click minimize: %v", err)
+	}
+	if err := tt.Click("最大化"); err != nil {
+		t.Fatalf("click maximize: %v", err)
+	}
+	console.SetMaximized(true)
+	tt.Frame()
+	if !tt.HasText("还原窗口") {
+		t.Errorf("expected restore button label when maximized; texts=%q", tt.Texts())
+	}
+	if err := tt.Click("关闭窗口"); err != nil {
+		t.Fatalf("click close: %v", err)
+	}
+	if minCalls != 1 || maxCalls != 1 || closeCalls != 1 {
+		t.Errorf("window controls called min=%d max=%d close=%d, want 1/1/1", minCalls, maxCalls, closeCalls)
 	}
 
 	// Overview scan flow.

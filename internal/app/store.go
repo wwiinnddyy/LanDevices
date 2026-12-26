@@ -14,10 +14,18 @@ import (
 	"github.com/wwiinnddyy/LanDevices/internal/sysinfo"
 )
 
+// WindowActions connects custom-drawn window controls to the host window.
+type WindowActions struct {
+	Minimize       func()
+	ToggleMaximize func()
+	Close          func()
+}
+
 // Options lets tests inject a custom cleaner backend or host info collector.
 type Options struct {
 	Cleaner     cleaner.Cleaner
 	CollectInfo func() sysinfo.Info
+	Window      WindowActions
 }
 
 // App holds the reactive state and actions for the LanDevices desktop client.
@@ -25,6 +33,8 @@ type App struct {
 	ctx         *ui.Context
 	cleaner     cleaner.Cleaner
 	collectInfo func() sysinfo.Info
+	winActions  WindowActions
+	maximized   *ui.Signal[bool]
 
 	// Navigation & notices
 	activePage *ui.Signal[string]
@@ -112,6 +122,8 @@ func NewWithOptions(opts Options) *App {
 	a := &App{
 		cleaner:        cl,
 		collectInfo:    collect,
+		winActions:     opts.Window,
+		maximized:      ui.NewSignal(false),
 		activePage:     ui.NewSignal(PageOverview),
 		notice:         ui.NewSignal(""),
 		noticeKind:     ui.NewSignal(LogInfo),
@@ -264,6 +276,36 @@ func NewWithOptions(opts Options) *App {
 	sound.SetEnabled(true)
 	sound.SetVolume(0.7)
 	return a
+}
+
+// SetWindowActions wires custom-drawn titlebar buttons to the native window.
+func (a *App) SetWindowActions(actions WindowActions) {
+	a.winActions = actions
+}
+
+// SetMaximized updates the custom maximize/restore glyph safely on the UI thread.
+func (a *App) SetMaximized(v bool) {
+	a.post(func() {
+		a.maximized.Set(v)
+	})
+}
+
+func (a *App) MinimizeWindow() {
+	if a.winActions.Minimize != nil {
+		a.winActions.Minimize()
+	}
+}
+
+func (a *App) ToggleMaximizeWindow() {
+	if a.winActions.ToggleMaximize != nil {
+		a.winActions.ToggleMaximize()
+	}
+}
+
+func (a *App) CloseWindow() {
+	if a.winActions.Close != nil {
+		a.winActions.Close()
+	}
 }
 
 func (a *App) post(fn func()) {
