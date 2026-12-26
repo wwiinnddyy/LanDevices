@@ -12,6 +12,7 @@ import (
 	"github.com/wwiinnddyy/LanDevices/internal/auth"
 	"github.com/wwiinnddyy/LanDevices/internal/av"
 	"github.com/wwiinnddyy/LanDevices/internal/cleaner"
+	"github.com/wwiinnddyy/LanDevices/internal/freeze"
 	"github.com/wwiinnddyy/LanDevices/internal/sysinfo"
 	"github.com/wwiinnddyy/LanDevices/internal/sysops"
 	"github.com/wwiinnddyy/LanDevices/internal/usb"
@@ -196,6 +197,7 @@ func TestLanDevicesClientFlows(t *testing.T) {
 		AV:                fakeAVEngine{},
 		Auth:              auth.NewLogtoStub(),
 		SysOps:            fakeOps,
+		Freeze:            freeze.NewWithBaseDir(filepath.Join(metaDir, "freeze")),
 		USB: &fakeUSBProvider{drives: []usb.Drive{
 			{MountPath: `E:\`, Label: "KINGSTON", FileSystem: "exFAT", TotalBytes: 32 << 30, FreeBytes: 20 << 30, UsedPct: 37.5},
 		}},
@@ -278,15 +280,18 @@ func TestLanDevicesClientFlows(t *testing.T) {
 		t.Fatalf("nav freeze: %v", err)
 	}
 	tt.Frame()
-	if !tt.HasText("冰点还原 · 已解冻") {
+	if !tt.HasText("冰点还原 · 已解冻") || !tt.HasText("导出整盘部署脚本") {
 		t.Fatalf("freeze page missing initial state; texts=%q", tt.Texts())
 	}
-	if err := tt.Click("开启冻结"); err != nil {
-		t.Fatalf("click freeze toggle: %v", err)
+	if tt.HasText("演示状态") || tt.HasText("待接入驱动") {
+		t.Errorf("freeze page must not contain preview/mock labels; texts=%q", tt.Texts())
+	}
+	if err := tt.Click("自动还原保护"); err != nil {
+		t.Fatalf("click freeze mode card: %v", err)
 	}
 	tt.Frame()
-	if !tt.HasText("系统已冻结（演示状态）") {
-		t.Errorf("expected frozen preview state; texts=%q", tt.Texts())
+	if !tt.HasText("冰点还原 · 待创建快照") && !tt.HasText("冰点还原 · 保护已开启") {
+		t.Errorf("expected frozen state after mode toggle; texts=%q", tt.Texts())
 	}
 	assertClean(t, tt, "freeze")
 
@@ -551,6 +556,7 @@ func TestLanDevicesClientFlows(t *testing.T) {
 		AV:                fakeAVEngine{},
 		Auth:              auth.NewLogtoStub(),
 		SysOps:            fakeOps,
+		Freeze:            freeze.NewWithBaseDir(filepath.Join(metaDir, "freeze")),
 		USB:               &fakeUSBProvider{},
 		AgentConfigPath:   filepath.Join(metaDir, "agent_config.json"),
 		RemoteHistoryPath: filepath.Join(metaDir, "remote_history.json"),

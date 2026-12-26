@@ -18,6 +18,7 @@ import (
 	"github.com/wwiinnddyy/LanDevices/internal/auth"
 	"github.com/wwiinnddyy/LanDevices/internal/av"
 	"github.com/wwiinnddyy/LanDevices/internal/cleaner"
+	"github.com/wwiinnddyy/LanDevices/internal/freeze"
 	"github.com/wwiinnddyy/LanDevices/internal/p2p"
 	"github.com/wwiinnddyy/LanDevices/internal/remote"
 	"github.com/wwiinnddyy/LanDevices/internal/sysinfo"
@@ -45,6 +46,7 @@ type Options struct {
 	AV                av.Engine
 	Auth              auth.Provider
 	USB               usb.Provider
+	Freeze            freeze.Provider
 	AgentConfigPath   string
 	RemoteHistoryPath string
 	P2PPrefsPath      string
@@ -180,12 +182,16 @@ type App struct {
 	avLoadedOnce     bool
 	cancelAV         context.CancelFunc
 
-	// Freeze / Restore UI preview state (no backend wired yet)
-	freezeMode         *ui.Signal[string] // "thawed", "frozen", "once"
-	freezeSysEnabled   *ui.Signal[bool]
-	freezeDataEnabled  *ui.Signal[bool]
-	freezeExclusions   *ui.Signal[[]string]
-	freezeNewExclusion *ui.Signal[string]
+	// Freeze / Restore real cert-free layered backend (UWF / OverlayFS / Workspace Snapshot)
+	freezeProv            freeze.Provider
+	freezeStatus          *ui.Signal[freeze.Status]
+	freezeMode            *ui.Signal[string] // "thawed", "frozen", "once"
+	freezeDirs            *ui.Signal[[]string]
+	freezeNewDir          *ui.Signal[string]
+	freezeExclusions      *ui.Signal[[]string]
+	freezeNewExclusion    *ui.Signal[string]
+	freezeBusy            *ui.Signal[bool]
+	freezeRestoreConfirm  *ui.Signal[bool]
 
 	// Built-in remote control & same-account P2P discovery
 	p2pManager     *p2p.Manager
@@ -350,9 +356,22 @@ func NewWithOptions(opts Options) *App {
 	if initHist == nil {
 		initHist = []RemoteHistoryEntry{}
 	}
-	initExcl := []string{`/var/lib/landevices`}
-	if info.OS == "windows" {
-		initExcl = []string{`D:\LanDevicesData`}
+	initExcl := []string{}
+	freezeProv := opts.Freeze
+	if freezeProv == nil {
+		freezeProv = freeze.New()
+	}
+	initFreeze := freezeProv.Detect()
+	initFreezeMode := initFreeze.Mode
+	if initFreezeMode == "" {
+		initFreezeMode = "thawed"
+	}
+	initFreezeDirs := initFreeze.ProtectedDirs
+	if initFreezeDirs == nil {
+		initFreezeDirs = []string{}
+	}
+	if len(initFreeze.Exclusions) > 0 {
+		initExcl = append([]string(nil), initFreeze.Exclusions...)
 	}
 	pPath := opts.PrefsPath
 	if pPath == "" {
@@ -442,11 +461,15 @@ func NewWithOptions(opts Options) *App {
 		avDelTargetName:   ui.NewSignal(""),
 		avRefreshing:      ui.NewSignal(false),
 		avUpdating:        ui.NewSignal(false),
-		freezeMode:         ui.NewSignal("thawed"),
-		freezeSysEnabled:   ui.NewSignal(true),
-		freezeDataEnabled:  ui.NewSignal(false),
-		freezeExclusions:   ui.NewSignalFunc(initExcl, slices.Equal),
-		freezeNewExclusion: ui.NewSignal(""),
+		freezeProv:           freezeProv,
+		freezeStatus:         ui.NewSignalFunc(initFreeze, freezeStatusEqual),
+		freezeMode:           ui.NewSignal(initFreezeMode),
+		freezeDirs:           ui.NewSignalFunc(initFreezeDirs, slices.Equal),
+		freezeNewDir:         ui.NewSignal(""),
+		freezeExclusions:     ui.NewSignalFunc(initExcl, slices.Equal),
+		freezeNewExclusion:   ui.NewSignal(""),
+		freezeBusy:           ui.NewSignal(false),
+		freezeRestoreConfirm: ui.NewSignal(false),
 		p2pPrefsPath:       p2pPath,
 		p2pDeviceID:        p2pPrefs.DeviceID,
 		p2pServerURL:       ui.NewSignal(p2pPrefs.ServerURL),
@@ -1058,6 +1081,35 @@ func (a *App) StartBackgroundServices() {
 	}
 	if a.agentClient != nil && a.agentClient.IsEnrolled() {
 		a.agentClient.Start()
+	}
+	// Run workspace auto-restore on launch when configured (never wipes unconfigured folders).
+	if st := a.freezeStatus.Peek(); st.Backend == freeze.BackendWorkspace && st.AutoRestore && st.SnapshotCount > 0 {
+		if st.Mode == "once" {
+			go func() {
+				if next, err := a.freezeProv.SetMode("frozen", a.freezeExclusions.Peek()); err == nil {
+					a.post(func() {
+						a.freezeStatus.Set(next)
+						a.freezeMode.Set(next.Mode)
+						a.appendLog("冰点还原", LogInfo, a.hostInfo.Peek().Hostname, "本次启动跳过还原，已恢复为下次自动还原")
+					})
+				}
+			}()
+		} else if st.Mode == "frozen" {
+			go func() {
+				res, err := a.freezeProv.RestoreSnapshot()
+				a.post(func() {
+					if err != nil {
+						a.appendLog("冰点还原", LogWarn, a.hostInfo.Peek().Hostname, "自动还原失败："+err.Error())
+						return
+					}
+					if res.RestoredFiles > 0 || res.RemovedFiles > 0 {
+						msg := fmt.Sprintf("开机自动还原完成：恢复 %d 个文件，清理 %d 个新增文件", res.RestoredFiles, res.RemovedFiles)
+						a.appendLog("冰点还原", LogOK, a.hostInfo.Peek().Hostname, msg)
+						a.notifyAlert("freeze-auto", "工作区已自动还原", msg)
+					}
+				})
+			}()
+		}
 	}
 	if a.authState.Peek() == string(auth.StateSignedIn) && a.effectiveP2PServerURL() != "" {
 		a.StartP2PDiscovery()
@@ -2156,19 +2208,170 @@ func (a *App) ConfirmDeleteQuarantine() {
 	}()
 }
 
+func freezeStatusEqual(a, b freeze.Status) bool {
+	return a.Backend == b.Backend &&
+		a.BackendLabel == b.BackendLabel &&
+		a.Edition == b.Edition &&
+		a.Active == b.Active &&
+		a.NextBootActive == b.NextBootActive &&
+		a.Mode == b.Mode &&
+		a.NeedsAdmin == b.NeedsAdmin &&
+		a.NeedsReboot == b.NeedsReboot &&
+		a.OverlayUsedMB == b.OverlayUsedMB &&
+		a.OverlayMaxMB == b.OverlayMaxMB &&
+		a.UWFSupported == b.UWFSupported &&
+		a.UWFInstalled == b.UWFInstalled &&
+		a.Detail == b.Detail &&
+		a.AutoRestore == b.AutoRestore &&
+		a.LastSnapshotAt == b.LastSnapshotAt &&
+		a.SnapshotCount == b.SnapshotCount &&
+		a.SnapshotBytes == b.SnapshotBytes &&
+		slices.Equal(a.ProtectedVolumes, b.ProtectedVolumes) &&
+		slices.Equal(a.ProtectedDirs, b.ProtectedDirs) &&
+		slices.Equal(a.Exclusions, b.Exclusions)
+}
+
+// RefreshFreezeStatus re-probes the platform freeze/restore backend state.
+func (a *App) RefreshFreezeStatus() {
+	go func() {
+		st := a.freezeProv.Detect()
+		a.post(func() {
+			a.freezeStatus.Set(st)
+			if st.Mode != "" {
+				a.freezeMode.Set(st.Mode)
+			}
+		})
+	}()
+}
+
+// SetFreezeMode switches freeze/restore mode using the detected real backend.
 func (a *App) SetFreezeMode(mode string) {
-	a.freezeMode.Set(mode)
+	excls := a.freezeExclusions.Peek()
+	st, err := a.freezeProv.SetMode(mode, excls)
+	a.freezeStatus.Set(st)
+	if err != nil {
+		a.showNotice(LogWarn, err.Error())
+		return
+	}
+	a.freezeMode.Set(st.Mode)
 	switch mode {
 	case "frozen":
-		a.showNotice(LogInfo, "已切换为「重启即还原」预览状态")
+		if st.Backend == freeze.BackendWorkspace && st.SnapshotCount == 0 {
+			a.showNotice(LogInfo, "已设为冻结模式；请添加目录并点击“创建基准快照”")
+			return
+		}
+		if st.NeedsReboot {
+			a.showNotice(LogOK, "已启用冻结保护，重启后生效")
+		} else {
+			a.showNotice(LogOK, "已开启还原保护")
+		}
+		a.appendLog("冰点还原", LogOK, st.BackendLabel, "已开启还原保护")
 	case "once":
-		a.showNotice(LogInfo, "已切换为「下次重启解冻」预览状态")
+		a.showNotice(LogInfo, "已设为下次启动临时跳过还原")
+		a.appendLog("冰点还原", LogInfo, st.BackendLabel, "下次启动将临时解冻")
 	default:
-		a.showNotice(LogInfo, "已切换为「持续解冻」预览状态")
+		a.showNotice(LogInfo, "已解除还原保护")
+		a.appendLog("冰点还原", LogInfo, st.BackendLabel, "已切换为持续解冻")
 	}
 }
 
-// AddFreezeExclusion adds a directory path to the freeze exclusion preview list.
+// AddFreezeDir appends a directory path to the workspace snapshot protection list.
+func (a *App) AddFreezeDir(custom string) {
+	p := strings.TrimSpace(custom)
+	if p == "" {
+		p = strings.TrimSpace(a.freezeNewDir.Peek())
+	}
+	if p == "" {
+		a.showNotice(LogWarn, "请输入需要保护的目录路径")
+		return
+	}
+	cur := slices.Clone(a.freezeDirs.Peek())
+	for _, d := range cur {
+		if strings.EqualFold(d, p) {
+			a.showNotice(LogInfo, "该目录已在受保护列表中")
+			return
+		}
+	}
+	cur = append(cur, p)
+	if err := a.freezeProv.SetProtectedDirs(cur); err != nil {
+		a.showNotice(LogWarn, err.Error())
+		return
+	}
+	a.freezeDirs.Set(cur)
+	if custom == "" {
+		a.freezeNewDir.Set("")
+	}
+	a.freezeStatus.Set(a.freezeProv.Detect())
+	a.showNotice(LogOK, "已添加受保护目录："+p)
+}
+
+// RemoveFreezeDir removes a directory from the workspace snapshot protection list.
+func (a *App) RemoveFreezeDir(path string) {
+	cur := a.freezeDirs.Peek()
+	var next []string
+	for _, d := range cur {
+		if d != path {
+			next = append(next, d)
+		}
+	}
+	if next == nil {
+		next = []string{}
+	}
+	_ = a.freezeProv.SetProtectedDirs(next)
+	a.freezeDirs.Set(next)
+	a.freezeStatus.Set(a.freezeProv.Detect())
+	a.showNotice(LogInfo, "已移除受保护目录")
+}
+
+// CreateFreezeSnapshot captures the current baseline of all protected workspace directories.
+func (a *App) CreateFreezeSnapshot() {
+	if a.freezeBusy.Peek() {
+		return
+	}
+	a.freezeBusy.Set(true)
+	go func() {
+		info, err := a.freezeProv.CreateSnapshot()
+		st := a.freezeProv.Detect()
+		a.post(func() {
+			a.freezeBusy.Set(false)
+			a.freezeStatus.Set(st)
+			a.freezeMode.Set(st.Mode)
+			if err != nil {
+				a.showNotice(LogWarn, err.Error())
+				return
+			}
+			msg := fmt.Sprintf("已创建基准快照：%d 个文件（%s）", info.FileCount, cleaner.FormatBytes(info.TotalSize))
+			a.appendLog("冰点还原", LogOK, "工作区快照", msg)
+			a.showNotice(LogOK, msg)
+		})
+	}()
+}
+
+// ConfirmRestoreFreezeSnapshot restores all protected workspace directories back to the baseline.
+func (a *App) ConfirmRestoreFreezeSnapshot() {
+	a.freezeRestoreConfirm.Set(false)
+	if a.freezeBusy.Peek() {
+		return
+	}
+	a.freezeBusy.Set(true)
+	go func() {
+		res, err := a.freezeProv.RestoreSnapshot()
+		st := a.freezeProv.Detect()
+		a.post(func() {
+			a.freezeBusy.Set(false)
+			a.freezeStatus.Set(st)
+			if err != nil {
+				a.showNotice(LogWarn, err.Error())
+				return
+			}
+			msg := fmt.Sprintf("已还原至基准：恢复 %d 个文件，移除 %d 个新增文件", res.RestoredFiles, res.RemovedFiles)
+			a.appendLog("冰点还原", LogOK, "工作区快照", msg)
+			a.showNotice(LogOK, msg)
+		})
+	}()
+}
+
+// AddFreezeExclusion adds a directory path to the freeze exclusion list and persists it.
 func (a *App) AddFreezeExclusion() {
 	p := strings.TrimSpace(a.freezeNewExclusion.Peek())
 	if p == "" {
@@ -2183,12 +2386,14 @@ func (a *App) AddFreezeExclusion() {
 		}
 	}
 	cur = append(cur, p)
+	_ = a.freezeProv.SetExclusions(cur)
 	a.freezeExclusions.Set(cur)
 	a.freezeNewExclusion.Set("")
-	a.showNotice(LogOK, "已添加排除目录（预览配置）")
+	a.freezeStatus.Set(a.freezeProv.Detect())
+	a.showNotice(LogOK, "已添加排除目录并保存")
 }
 
-// RemoveFreezeExclusion deletes a directory path from the freeze exclusion preview list.
+// RemoveFreezeExclusion deletes a directory path from the freeze exclusion list.
 func (a *App) RemoveFreezeExclusion(path string) {
 	cur := a.freezeExclusions.Peek()
 	var next []string
@@ -2197,8 +2402,35 @@ func (a *App) RemoveFreezeExclusion(path string) {
 			next = append(next, ex)
 		}
 	}
+	if next == nil {
+		next = []string{}
+	}
+	_ = a.freezeProv.SetExclusions(next)
 	a.freezeExclusions.Set(next)
+	a.freezeStatus.Set(a.freezeProv.Detect())
 	a.showNotice(LogInfo, "已移除排除目录")
+}
+
+// ExportFreezeScript saves the platform cert-free deployment script (UWF/VHDX on Windows, overlayroot on Linux).
+func (a *App) ExportFreezeScript() {
+	name, content := a.freezeProv.ExportSetupScript(a.freezeExclusions.Peek())
+	go func() {
+		path, err := mygo.Dialog.Save(mygo.SaveDialogOptions{
+			Title:       "导出整盘还原部署脚本",
+			DefaultPath: name,
+		})
+		if err != nil || path == "" {
+			return
+		}
+		if wErr := os.WriteFile(path, []byte(content), 0o644); wErr != nil {
+			a.post(func() { a.showNotice(LogErr, "导出脚本失败："+wErr.Error()) })
+			return
+		}
+		a.post(func() {
+			a.appendLog("冰点还原", LogOK, path, "已导出整盘还原部署脚本")
+			a.showNotice(LogOK, "已导出部署脚本至："+path)
+		})
+	}()
 }
 
 func (a *App) ClearLogs() {
