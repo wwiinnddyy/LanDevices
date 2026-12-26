@@ -1,7 +1,6 @@
 package app
 
 import (
-	"github.com/ELY-Open-Source/CrychicUI/button"
 	"github.com/ELY-Open-Source/CrychicUI/icon"
 	"github.com/ELY-Open-Source/CrychicUI/kit"
 	"github.com/ELY-Open-Source/CrychicUI/layout"
@@ -60,7 +59,6 @@ func (a *App) View() {
 		layout.ScrollArea(func() {
 			ui.Column().BaseStyle(colBase, s.Align(s.Center)).Style(fillW, s.Padding(72, 24, 96, 24)).Children(func() {
 				ui.Column().BaseStyle(colBase, s.Gap(16)).Style(fillW, s.MaxWidth(1160)).Children(func() {
-					a.noticeStrip()
 					ui.DynamicOn(a.activePage.Get, func(page string) {
 						wrap := ui.Column().BaseStyle(colBase).Style(fillW)
 						kit.Arrive(wrap, kit.From{Y: 8, Fade: 1}, 0).Children(func() {
@@ -92,6 +90,9 @@ func (a *App) View() {
 
 		// Integrated draggable top title bar with brand pill and custom-drawn window controls.
 		a.floatingTitleBar(pillLook)
+
+		// Floating toast pill hovering above the bottom dock (never shifts page layout).
+		a.floatingToast()
 
 		// Floating bottom pill dock (navigation tabs).
 		a.floatingBottomDock(pillLook)
@@ -208,47 +209,61 @@ func (a *App) floatingBottomDock(pillLook s.Attr) {
 	})
 }
 
-func (a *App) noticeStrip() {
-	ui.DynamicOn(func() string {
-		if a.notice.Get() == "" {
-			return ""
-		}
-		return string(a.noticeKind.Get())
-	}, func(kind string) {
-		if kind == "" {
-			return
-		}
-		iconName := "info"
-		toneInk := s.Palette.Accent
-		switch LogLevel(kind) {
-		case LogOK:
-			iconName = "circle-check"
-			toneInk = s.Palette.Success
-		case LogWarn:
-			iconName = "triangle-alert"
-			toneInk = s.Palette.Warning
-		case LogErr:
-			iconName = "circle-alert"
-			toneInk = s.Palette.Danger
-		}
-		bar := ui.Box().BaseStyle(rowBase, s.Gap(10), s.Padding(8, 12, 8, 14)).Style(
-			fillW,
-			s.Radius(kit.Radius(1.2)),
-			s.Background(s.Palette.Background),
-			s.BorderWidth(1),
-			s.BorderColor(toneInk.Alpha(0.35)),
-			s.Shadow(cardShadow),
-		)
-		kit.Arrive(bar, kit.From{Y: -6, Fade: 1}, 0).Children(func() {
-			ui.Box().BaseStyle(rowBase, s.Justify(s.Center), s.Size(26, 26), noShrink).Style(
+func (a *App) floatingToast() {
+	ui.Box().PassThrough(true).BaseStyle(rowBase, s.Justify(s.Center), s.Padding(0, 24)).Style(
+		s.Position(s.Absolute),
+		s.Bottom(80),
+		s.Left(0),
+		s.Right(0),
+	).Children(func() {
+		ui.DynamicOn(func() string {
+			if a.notice.Get() == "" {
+				return ""
+			}
+			return string(a.noticeKind.Get())
+		}, func(kind string) {
+			if kind == "" {
+				return
+			}
+			iconName := "info"
+			toneInk := s.Palette.Accent
+			switch LogLevel(kind) {
+			case LogOK:
+				iconName = "circle-check"
+				toneInk = s.Palette.Success
+			case LogWarn:
+				iconName = "triangle-alert"
+				toneInk = s.Palette.Warning
+			case LogErr:
+				iconName = "circle-alert"
+				toneInk = s.Palette.Danger
+			}
+			pill := ui.Box().BaseStyle(rowBase, s.Gap(9), s.Padding(7, 8, 7, 12)).Style(
+				s.MaxWidth(640),
 				s.Radius(999),
-				s.Background(toneInk.Alpha(0.12)),
-				s.TextColor(toneInk),
-			).Children(func() {
-				ui.Icon(icon.Must(iconName)).Style(iconXs)
+				s.Background(floatBarBg),
+				s.BorderWidth(1),
+				s.BorderColor(toneInk.Alpha(0.32)),
+				s.Shadow(floatBarShadow),
+				s.Exit(s.Y(10), s.Opacity(0)),
+			)
+			kit.Arrive(pill, kit.From{Y: 12, Fade: 1}, 0).Children(func() {
+				ui.Box().BaseStyle(rowBase, s.Justify(s.Center), s.Size(22, 22), noShrink).Style(
+					s.Radius(999),
+					s.Background(toneInk.Alpha(0.14)),
+					s.TextColor(toneInk),
+				).Children(func() {
+					ui.Icon(icon.Must(iconName)).Style(s.Size(13, 13), noShrink)
+				})
+				ui.Text(a.notice.Get).Style(s.FontSize(kit.Rem(0.84)), s.SingleLine(true), s.MinWidth(0))
+				ui.ButtonBase().Label("关闭").Tooltip("关闭").BaseStyle(rowBase, s.Justify(s.Center), s.Size(22, 22), noShrink).Style(
+					s.Radius(999),
+					s.TextColor(s.Palette.TextMuted),
+					s.Hover(s.Background(s.Palette.SurfaceHover), s.TextColor(s.Palette.Text)),
+				).OnClick(func() { a.notice.Set("") }).Children(func() {
+					ui.Icon(svgWinClose).Style(s.Size(10, 10), noShrink)
+				})
 			})
-			ui.Text(a.notice.Get).Style(s.FontSize(kit.Rem(0.84)), flexGrow, single)
-			button.Ghost("关闭", func() { a.notice.Set("") })
 		})
 	})
 }
