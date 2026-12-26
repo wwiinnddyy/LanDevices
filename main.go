@@ -32,6 +32,7 @@ func main() {
 		console.SetMaximized(w.IsMaximized())
 		w.OnMaximize(func() { console.SetMaximized(true) })
 		w.OnUnmaximize(func() { console.SetMaximized(false) })
+		console.StartBackgroundServices()
 	})
 	if err := mygo.App.Run(); err != nil {
 		log.Fatal(err)

@@ -136,10 +136,11 @@ func TestLanDevicesClientFlows(t *testing.T) {
 
 	var minCalls, maxCalls, closeCalls int
 	console := app.NewWithOptions(app.Options{
-		Cleaner:     cleaner.NewWithProvider(testCleanerProvider{roots: []string{tmp}}),
-		AV:          fakeAVEngine{},
-		Auth:        auth.NewLogtoStub(),
-		CollectInfo: func() sysinfo.Info { return fakeInfo },
+		Cleaner:         cleaner.NewWithProvider(testCleanerProvider{roots: []string{tmp}}),
+		AV:              fakeAVEngine{},
+		Auth:            auth.NewLogtoStub(),
+		AgentConfigPath: filepath.Join(tmp, "agent_config.json"),
+		CollectInfo:     func() sysinfo.Info { return fakeInfo },
 		Window: app.WindowActions{
 			Minimize:       func() { minCalls++ },
 			ToggleMaximize: func() { maxCalls++ },
@@ -270,13 +271,13 @@ func TestLanDevicesClientFlows(t *testing.T) {
 		t.Errorf("expected junk file to remain after cancelling DangerDialog: %v", err)
 	}
 
-	// Device info page.
-	if err := tt.Click("本机信息"); err != nil {
-		t.Fatalf("nav device: %v", err)
+	// Performance dashboard page.
+	if err := tt.Click("性能看板"); err != nil {
+		t.Fatalf("nav perf dashboard: %v", err)
 	}
 	tt.Frame()
-	if !tt.HasText("TEST-PC") || !tt.HasText("未连接集控平台") {
-		t.Errorf("device page missing expected fields; texts=%q", tt.Texts())
+	if !tt.HasText("性能看板") || !tt.HasText("CPU 占用") || !tt.HasText("内存占用") || !tt.HasText("TEST-PC") {
+		t.Errorf("perf dashboard page missing expected fields; texts=%q", tt.Texts())
 	}
 	assertClean(t, tt, "device")
 

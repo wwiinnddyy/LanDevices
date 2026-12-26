@@ -60,6 +60,7 @@ type Device struct {
 	Arch              string    `json:"arch"`
 	PlatformName      string    `json:"platform_name"`
 	CPUCount          int       `json:"cpu_count"`
+	UsedCPUPct        float64   `json:"used_cpu_pct"`
 	LocalIP           string    `json:"local_ip"`
 	TotalMem          int64     `json:"total_mem"`
 	UsedMemPct        float64   `json:"used_mem_pct"`
@@ -152,6 +153,7 @@ type OrgOverview struct {
 	PendingTasks  int            `json:"pending_tasks"`
 	RunningTasks  int            `json:"running_tasks"`
 	FailedTasks   int            `json:"failed_tasks"`
+	AvgCPUPct     float64        `json:"avg_cpu_pct"`
 	AvgMemPct     float64        `json:"avg_mem_pct"`
 	AvgDiskPct    float64        `json:"avg_disk_pct"`
 	ByOS          map[string]int `json:"by_os"`
@@ -172,6 +174,7 @@ type HeartbeatInput struct {
 	Arch              string  `json:"arch"`
 	PlatformName      string  `json:"platform_name"`
 	CPUCount          int     `json:"cpu_count"`
+	UsedCPUPct        float64 `json:"used_cpu_pct"`
 	LocalIP           string  `json:"local_ip"`
 	TotalMem          int64   `json:"total_mem"`
 	UsedMemPct        float64 `json:"used_mem_pct"`

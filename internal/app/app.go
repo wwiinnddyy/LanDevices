@@ -22,7 +22,7 @@ var navItems = []tabItem{
 	{ID: PageCleaner, Label: "垃圾清理", Icon: "trash-2"},
 	{ID: PageFreeze, Label: "冰点还原", Icon: "snowflake"},
 	{ID: PageRemote, Label: "远程协助", Icon: "tv-minimal-play"},
-	{ID: PageDevice, Label: "本机信息", Icon: "laptop"},
+	{ID: PageDevice, Label: "性能看板", Icon: "activity"},
 	{ID: PagePolicies, Label: "防护", Icon: "sliders-horizontal"},
 	{ID: PageLogs, Label: "日志", Icon: "file-text"},
 	{ID: PageSettings, Label: "设置", Icon: "settings"},

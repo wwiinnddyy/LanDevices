@@ -318,6 +318,7 @@ func (m *MemoryStore) UpdateHeartbeat(_ context.Context, deviceID string, hb Hea
 	if hb.CPUCount > 0 {
 		d.CPUCount = hb.CPUCount
 	}
+	d.UsedCPUPct = hb.UsedCPUPct
 	if hb.LocalIP != "" {
 		d.LocalIP = hb.LocalIP
 	}
@@ -502,7 +503,7 @@ func (m *MemoryStore) GetOverview(_ context.Context, orgID string) (OrgOverview,
 		ByAVStatus: map[string]int{},
 	}
 	now := time.Now()
-	var memSum, diskSum float64
+	var cpuSum, memSum, diskSum float64
 	for _, d := range m.devices {
 		if d.OrgID != orgID {
 			continue
@@ -521,10 +522,12 @@ func (m *MemoryStore) GetOverview(_ context.Context, orgID string) (OrgOverview,
 			avKey = "unknown"
 		}
 		ov.ByAVStatus[avKey]++
+		cpuSum += d.UsedCPUPct
 		memSum += d.UsedMemPct
 		diskSum += d.UsedDiskPct
 	}
 	if ov.TotalDevices > 0 {
+		ov.AvgCPUPct = cpuSum / float64(ov.TotalDevices)
 		ov.AvgMemPct = memSum / float64(ov.TotalDevices)
 		ov.AvgDiskPct = diskSum / float64(ov.TotalDevices)
 	}

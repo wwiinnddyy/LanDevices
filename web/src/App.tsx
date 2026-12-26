@@ -7,6 +7,7 @@ import {
   Laptop,
   ListChecks,
   LogOut,
+  Monitor,
   Moon,
   Plus,
   RefreshCw,
@@ -29,6 +30,7 @@ import {
 } from './api'
 import { Backdrop } from './components/Backdrop'
 import { BrandMark } from './components/BrandMark'
+import { PatrolView } from './components/PatrolView'
 import type {
   AuditLog,
   Device,
@@ -44,7 +46,7 @@ import type {
   TaskKind,
 } from './types'
 
-type NavKey = 'overview' | 'devices' | 'tasks' | 'members' | 'rules'
+type NavKey = 'overview' | 'devices' | 'patrol' | 'tasks' | 'members' | 'rules'
 
 const TASK_LABELS: Record<TaskKind, string> = {
   health_check: '安全体检',
@@ -478,6 +480,7 @@ export default function App() {
               [
                 ['overview', '总览', Activity],
                 ['devices', '设备资产', Laptop],
+                ['patrol', '远控巡视', Monitor],
                 ['tasks', '指令队列', ListChecks],
                 ['members', '组织与权限', Users],
                 ['rules', '规则与审计', ShieldCheck],
@@ -683,6 +686,13 @@ export default function App() {
                 </table>
               </div>
             </div>
+          ) : nav === 'patrol' ? (
+            <PatrolView
+              orgId={orgId}
+              devices={devices}
+              canControl={canOperate}
+              onRefreshDevices={() => void refreshOrgData()}
+            />
           ) : nav === 'tasks' ? (
             <div className="ld-card overflow-x-auto">
               <div className="flex items-center justify-between border-b border-slate-200/80 p-4 dark:border-white/10">

@@ -183,7 +183,15 @@ func (a *App) settingsPage() {
 		})
 
 		floatCard().Style(fillW).Children(func() {
-			kit.CardHead("globe", "集控服务", nil)
+			kit.CardHead("globe", "集控服务", func() {
+				ui.DynamicOn(a.agentConnected.Get, func(on bool) {
+					if on {
+						kit.Chip("已接入", s.Palette.Success)
+					} else {
+						kit.Chip("本地模式", s.Palette.TextMuted)
+					}
+				})
+			})
 			ui.Column().BaseStyle(colBase, s.Gap(14), s.Padding(16)).Style(fillW).Children(func() {
 				ui.Box().BaseStyle(rowBase, s.Gap(12)).Style(fillW).Children(func() {
 					ui.Column().BaseStyle(colBase, s.Gap(2)).Style(s.Width(200), noShrink).Children(func() {
@@ -198,10 +206,52 @@ func (a *App) settingsPage() {
 						ui.Text("集控服务地址").Style(bold, s.FontSize(kit.Rem(0.92)))
 						kit.Muted("留空时保持本地独立模式").Style(s.FontSize(kit.Rem(0.78)))
 					})
-					ui.TextInput(a.serverURL).Placeholder("https://console.example.com").Label("集控服务地址").Style(flexGrow)
-					button.Outline("申请接入", func() {
-						a.showNotice(LogInfo, "集控服务暂未连接，当前为本地模式")
+					ui.TextInput(a.agentServerURL).Placeholder("https://console.example.com").Label("集控服务地址").Style(flexGrow)
+				})
+
+				ui.DynamicOn(a.agentConnected.Get, func(connected bool) {
+					if connected {
+						ui.Box().BaseStyle(rowBase, s.Gap(12), s.Justify(s.SpaceBetween)).Style(fillW).Children(func() {
+							kit.Muted(func() string {
+								return "设备编号：" + a.agentDeviceID.Get()
+							}).Style(s.FontSize(kit.Rem(0.8)))
+							button.Outline("断开连接", a.DisconnectAgent)
+						})
+						return
+					}
+					ui.Box().BaseStyle(rowBase, s.Gap(12)).Style(fillW).Children(func() {
+						ui.Column().BaseStyle(colBase, s.Gap(2)).Style(s.Width(200), noShrink).Children(func() {
+							ui.Text("接入令牌").Style(bold, s.FontSize(kit.Rem(0.92)))
+							kit.Muted("在集控台「组织与权限」中生成").Style(s.FontSize(kit.Rem(0.78)))
+						})
+						ui.TextInput(a.agentEnrollToken).Placeholder("粘贴一次性或批次接入令牌").Label("接入令牌").Style(flexGrow)
+						button.Solid(func() string {
+							if a.agentBusy.Get() {
+								return "接入中…"
+							}
+							return "接入集控"
+						}, a.EnrollAgent)
 					})
+				})
+
+				ui.Show(func() bool { return a.agentStatusMsg.Get() != "" }, func() {
+					kit.Muted(a.agentStatusMsg.Get).Style(s.FontSize(kit.Rem(0.78)))
+				})
+
+				ui.Box().BaseStyle(rowBase, s.Gap(12)).Style(fillW).Children(func() {
+					ui.Column().BaseStyle(colBase, s.Gap(2)).Style(flexGrow).Children(func() {
+						ui.Text("允许远程巡视").Style(bold, s.FontSize(kit.Rem(0.92)))
+						kit.Muted("开启后，集控台授权成员可在巡视墙查看本机画面。").Style(s.FontSize(kit.Rem(0.8)))
+					})
+					cleanSwitch("允许远程巡视", a.agentAllowPatrol, a.ApplyAgentPrefs)
+				})
+
+				ui.Box().BaseStyle(rowBase, s.Gap(12)).Style(fillW).Children(func() {
+					ui.Column().BaseStyle(colBase, s.Gap(2)).Style(flexGrow).Children(func() {
+						ui.Text("允许远程操控").Style(bold, s.FontSize(kit.Rem(0.92)))
+						kit.Muted("关闭后仅允许观看画面，不响应远程键鼠操作。").Style(s.FontSize(kit.Rem(0.8)))
+					})
+					cleanSwitch("允许远程操控", a.agentAllowControl, a.ApplyAgentPrefs)
 				})
 
 				ui.Box().BaseStyle(rowBase, s.Gap(12)).Style(fillW).Children(func() {
@@ -210,7 +260,8 @@ func (a *App) settingsPage() {
 						kit.Muted("接入集控后的心跳上报周期（秒）。").Style(s.FontSize(kit.Rem(0.8)))
 					})
 					ui.Box().BaseStyle(s.Width(220)).Style(noShrink).Children(func() {
-						choice.ValueSlider("状态上报间隔", a.heartbeatSec, 5, 120, choice.ValueSliderOptions{Step: 5, Format: "%.0fs"})
+						sl := choice.ValueSlider("状态上报间隔", a.heartbeatSec, 5, 120, choice.ValueSliderOptions{Step: 5, Format: "%.0fs"})
+						sl.OnChange(a.ApplyAgentPrefs)
 					})
 				})
 
@@ -237,11 +288,15 @@ func (a *App) settingsPage() {
 			ui.Box().BaseStyle(s.Padding(14, 16)).Style(fillW).Children(func() {
 				display.DescriptionList(func() []display.KeyValuePair {
 					d := a.hostInfo.Get()
+					mode := "本地模式"
+					if a.agentConnected.Get() {
+						mode = "已接入集控"
+					}
 					return []display.KeyValuePair{
 						{ID: "name", Key: "应用名称", Value: "阑山设备"},
 						{ID: "ver", Key: "当前版本", Value: "0.1.0"},
 						{ID: "os", Key: "当前平台", Value: d.PlatformName},
-						{ID: "mode", Key: "运行模式", Value: "本地模式"},
+						{ID: "mode", Key: "运行模式", Value: mode},
 					}
 				})
 			})

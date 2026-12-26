@@ -6,6 +6,7 @@ import (
 	"os"
 	"runtime"
 	"strings"
+	"sync"
 	"syscall"
 	"time"
 	"unsafe"
@@ -16,7 +17,23 @@ var (
 	procGlobalMemoryStatusEx = kernel32.NewProc("GlobalMemoryStatusEx")
 	procGetDiskFreeSpaceExW  = kernel32.NewProc("GetDiskFreeSpaceExW")
 	procGetTickCount64       = kernel32.NewProc("GetTickCount64")
+	procGetSystemTimes       = kernel32.NewProc("GetSystemTimes")
+
+	cpuMu       sync.Mutex
+	prevIdle    uint64
+	prevKernel  uint64
+	prevUser    uint64
+	hasPrevCPU  bool
 )
+
+type fileTime struct {
+	LowDateTime  uint32
+	HighDateTime uint32
+}
+
+func (ft fileTime) uint64() uint64 {
+	return uint64(ft.HighDateTime)<<32 | uint64(ft.LowDateTime)
+}
 
 type memoryStatusEx struct {
 	dwLength                uint32
@@ -65,5 +82,27 @@ func fillPlatformMetrics(info *Info) {
 
 	if ms, _, _ := procGetTickCount64.Call(); ms > 0 {
 		info.Uptime = time.Duration(ms) * time.Millisecond
+	}
+
+	var idleFT, kernelFT, userFT fileTime
+	if r, _, _ := procGetSystemTimes.Call(
+		uintptr(unsafe.Pointer(&idleFT)),
+		uintptr(unsafe.Pointer(&kernelFT)),
+		uintptr(unsafe.Pointer(&userFT)),
+	); r != 0 {
+		idle, kernel, user := idleFT.uint64(), kernelFT.uint64(), userFT.uint64()
+		cpuMu.Lock()
+		if hasPrevCPU {
+			dIdle := idle - prevIdle
+			dKernel := kernel - prevKernel
+			dUser := user - prevUser
+			total := dKernel + dUser
+			if total > 0 && dIdle <= total {
+				info.UsedCPUPct = float64(total-dIdle) / float64(total) * 100
+			}
+		}
+		prevIdle, prevKernel, prevUser = idle, kernel, user
+		hasPrevCPU = true
+		cpuMu.Unlock()
 	}
 }

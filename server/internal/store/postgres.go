@@ -48,30 +48,35 @@ func (p *PostgresStore) migrate(ctx context.Context) error {
 	if _, err := p.pool.Exec(ctx, `CREATE TABLE IF NOT EXISTS schema_migrations (version TEXT PRIMARY KEY, applied_at TIMESTAMPTZ NOT NULL DEFAULT NOW())`); err != nil {
 		return fmt.Errorf("create schema_migrations: %w", err)
 	}
-	const version = "001_init.sql"
-	var exists bool
-	if err := p.pool.QueryRow(ctx, `SELECT EXISTS(SELECT 1 FROM schema_migrations WHERE version=$1)`, version).Scan(&exists); err != nil {
-		return err
+	for _, version := range []string{"001_init.sql", "002_cpu_pct.sql"} {
+		var exists bool
+		if err := p.pool.QueryRow(ctx, `SELECT EXISTS(SELECT 1 FROM schema_migrations WHERE version=$1)`, version).Scan(&exists); err != nil {
+			return err
+		}
+		if exists {
+			continue
+		}
+		sqlBytes, err := migrationFS.ReadFile("migrations/" + version)
+		if err != nil {
+			return err
+		}
+		tx, err := p.pool.Begin(ctx)
+		if err != nil {
+			return err
+		}
+		if _, err := tx.Exec(ctx, string(sqlBytes)); err != nil {
+			_ = tx.Rollback(ctx)
+			return fmt.Errorf("apply migration %s: %w", version, err)
+		}
+		if _, err := tx.Exec(ctx, `INSERT INTO schema_migrations(version) VALUES($1)`, version); err != nil {
+			_ = tx.Rollback(ctx)
+			return err
+		}
+		if err := tx.Commit(ctx); err != nil {
+			return err
+		}
 	}
-	if exists {
-		return nil
-	}
-	sqlBytes, err := migrationFS.ReadFile("migrations/" + version)
-	if err != nil {
-		return err
-	}
-	tx, err := p.pool.Begin(ctx)
-	if err != nil {
-		return err
-	}
-	defer func() { _ = tx.Rollback(ctx) }()
-	if _, err := tx.Exec(ctx, string(sqlBytes)); err != nil {
-		return fmt.Errorf("apply migration %s: %w", version, err)
-	}
-	if _, err := tx.Exec(ctx, `INSERT INTO schema_migrations(version) VALUES($1)`, version); err != nil {
-		return err
-	}
-	return tx.Commit(ctx)
+	return nil
 }
 
 func isUniqueViolation(err error) bool {
@@ -298,10 +303,10 @@ func (p *PostgresStore) EnrollDevice(ctx context.Context, tokenHash string, d De
 	}
 	d.OrgID = orgID
 	err = tx.QueryRow(ctx, `
-		INSERT INTO devices(id, org_id, name, hostname, os, arch, platform_name, cpu_count, local_ip, total_mem, used_mem_pct, total_disk, used_disk_pct, agent_version, av_engine, av_status, freeze_mode, remote_addr, remote_fingerprint, secret_hash)
-		VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18,$19,$20)
+		INSERT INTO devices(id, org_id, name, hostname, os, arch, platform_name, cpu_count, used_cpu_pct, local_ip, total_mem, used_mem_pct, total_disk, used_disk_pct, agent_version, av_engine, av_status, freeze_mode, remote_addr, remote_fingerprint, secret_hash)
+		VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18,$19,$20,$21)
 		RETURNING last_seen_at, created_at, updated_at`,
-		d.ID, d.OrgID, d.Name, d.Hostname, d.OS, d.Arch, d.PlatformName, d.CPUCount, d.LocalIP,
+		d.ID, d.OrgID, d.Name, d.Hostname, d.OS, d.Arch, d.PlatformName, d.CPUCount, d.UsedCPUPct, d.LocalIP,
 		d.TotalMem, d.UsedMemPct, d.TotalDisk, d.UsedDiskPct, d.AgentVersion, d.AVEngine, d.AVStatus,
 		d.FreezeMode, d.RemoteAddr, d.RemoteFingerprint, d.SecretHash,
 	).Scan(&d.LastSeenAt, &d.CreatedAt, &d.UpdatedAt)
@@ -315,9 +320,9 @@ func (p *PostgresStore) EnrollDevice(ctx context.Context, tokenHash string, d De
 func (p *PostgresStore) GetDeviceByAuth(ctx context.Context, deviceID, secretHash string) (Device, error) {
 	var d Device
 	err := p.pool.QueryRow(ctx, `
-		SELECT id, org_id, name, hostname, os, arch, platform_name, cpu_count, local_ip, total_mem, used_mem_pct, total_disk, used_disk_pct, agent_version, av_engine, av_status, freeze_mode, remote_addr, remote_fingerprint, last_seen_at, created_at, updated_at
+		SELECT id, org_id, name, hostname, os, arch, platform_name, cpu_count, used_cpu_pct, local_ip, total_mem, used_mem_pct, total_disk, used_disk_pct, agent_version, av_engine, av_status, freeze_mode, remote_addr, remote_fingerprint, last_seen_at, created_at, updated_at
 		FROM devices WHERE id=$1 AND secret_hash=$2`, deviceID, secretHash).
-		Scan(&d.ID, &d.OrgID, &d.Name, &d.Hostname, &d.OS, &d.Arch, &d.PlatformName, &d.CPUCount, &d.LocalIP,
+		Scan(&d.ID, &d.OrgID, &d.Name, &d.Hostname, &d.OS, &d.Arch, &d.PlatformName, &d.CPUCount, &d.UsedCPUPct, &d.LocalIP,
 			&d.TotalMem, &d.UsedMemPct, &d.TotalDisk, &d.UsedDiskPct, &d.AgentVersion, &d.AVEngine, &d.AVStatus,
 			&d.FreezeMode, &d.RemoteAddr, &d.RemoteFingerprint, &d.LastSeenAt, &d.CreatedAt, &d.UpdatedAt)
 	if errors.Is(err, pgx.ErrNoRows) {
@@ -331,7 +336,7 @@ func (p *PostgresStore) ListDevices(ctx context.Context, orgID string, f DeviceF
 	q := strings.ToLower(strings.TrimSpace(f.Query))
 	osF := strings.ToLower(strings.TrimSpace(f.OS))
 	rows, err := p.pool.Query(ctx, `
-		SELECT id, org_id, name, hostname, os, arch, platform_name, cpu_count, local_ip, total_mem, used_mem_pct, total_disk, used_disk_pct, agent_version, av_engine, av_status, freeze_mode, remote_addr, remote_fingerprint, last_seen_at, created_at, updated_at
+		SELECT id, org_id, name, hostname, os, arch, platform_name, cpu_count, used_cpu_pct, local_ip, total_mem, used_mem_pct, total_disk, used_disk_pct, agent_version, av_engine, av_status, freeze_mode, remote_addr, remote_fingerprint, last_seen_at, created_at, updated_at
 		FROM devices WHERE org_id=$1
 		AND ($2='' OR LOWER(os)=$2)
 		AND ($3='' OR LOWER(name || ' ' || hostname || ' ' || local_ip || ' ' || platform_name) LIKE '%' || $3 || '%')
@@ -344,7 +349,7 @@ func (p *PostgresStore) ListDevices(ctx context.Context, orgID string, f DeviceF
 	var out []Device
 	for rows.Next() {
 		var d Device
-		if err := rows.Scan(&d.ID, &d.OrgID, &d.Name, &d.Hostname, &d.OS, &d.Arch, &d.PlatformName, &d.CPUCount, &d.LocalIP,
+		if err := rows.Scan(&d.ID, &d.OrgID, &d.Name, &d.Hostname, &d.OS, &d.Arch, &d.PlatformName, &d.CPUCount, &d.UsedCPUPct, &d.LocalIP,
 			&d.TotalMem, &d.UsedMemPct, &d.TotalDisk, &d.UsedDiskPct, &d.AgentVersion, &d.AVEngine, &d.AVStatus,
 			&d.FreezeMode, &d.RemoteAddr, &d.RemoteFingerprint, &d.LastSeenAt, &d.CreatedAt, &d.UpdatedAt); err != nil {
 			return nil, err
@@ -364,9 +369,9 @@ func (p *PostgresStore) ListDevices(ctx context.Context, orgID string, f DeviceF
 func (p *PostgresStore) GetDevice(ctx context.Context, orgID, deviceID string) (Device, error) {
 	var d Device
 	err := p.pool.QueryRow(ctx, `
-		SELECT id, org_id, name, hostname, os, arch, platform_name, cpu_count, local_ip, total_mem, used_mem_pct, total_disk, used_disk_pct, agent_version, av_engine, av_status, freeze_mode, remote_addr, remote_fingerprint, last_seen_at, created_at, updated_at
+		SELECT id, org_id, name, hostname, os, arch, platform_name, cpu_count, used_cpu_pct, local_ip, total_mem, used_mem_pct, total_disk, used_disk_pct, agent_version, av_engine, av_status, freeze_mode, remote_addr, remote_fingerprint, last_seen_at, created_at, updated_at
 		FROM devices WHERE org_id=$1 AND id=$2`, orgID, deviceID).
-		Scan(&d.ID, &d.OrgID, &d.Name, &d.Hostname, &d.OS, &d.Arch, &d.PlatformName, &d.CPUCount, &d.LocalIP,
+		Scan(&d.ID, &d.OrgID, &d.Name, &d.Hostname, &d.OS, &d.Arch, &d.PlatformName, &d.CPUCount, &d.UsedCPUPct, &d.LocalIP,
 			&d.TotalMem, &d.UsedMemPct, &d.TotalDisk, &d.UsedDiskPct, &d.AgentVersion, &d.AVEngine, &d.AVStatus,
 			&d.FreezeMode, &d.RemoteAddr, &d.RemoteFingerprint, &d.LastSeenAt, &d.CreatedAt, &d.UpdatedAt)
 	if errors.Is(err, pgx.ErrNoRows) {
@@ -396,25 +401,26 @@ func (p *PostgresStore) UpdateHeartbeat(ctx context.Context, deviceID string, hb
 			arch = CASE WHEN $4 <> '' THEN $4 ELSE arch END,
 			platform_name = CASE WHEN $5 <> '' THEN $5 ELSE platform_name END,
 			cpu_count = CASE WHEN $6 > 0 THEN $6 ELSE cpu_count END,
-			local_ip = CASE WHEN $7 <> '' THEN $7 ELSE local_ip END,
-			total_mem = CASE WHEN $8 > 0 THEN $8 ELSE total_mem END,
-			used_mem_pct = $9,
-			total_disk = CASE WHEN $10 > 0 THEN $10 ELSE total_disk END,
-			used_disk_pct = $11,
-			agent_version = CASE WHEN $12 <> '' THEN $12 ELSE agent_version END,
-			av_engine = CASE WHEN $13 <> '' THEN $13 ELSE av_engine END,
-			av_status = CASE WHEN $14 <> '' THEN $14 ELSE av_status END,
-			freeze_mode = CASE WHEN $15 <> '' THEN $15 ELSE freeze_mode END,
-			remote_addr = CASE WHEN $16 <> '' THEN $16 ELSE remote_addr END,
-			remote_fingerprint = CASE WHEN $17 <> '' THEN $17 ELSE remote_fingerprint END,
+			used_cpu_pct = $7,
+			local_ip = CASE WHEN $8 <> '' THEN $8 ELSE local_ip END,
+			total_mem = CASE WHEN $9 > 0 THEN $9 ELSE total_mem END,
+			used_mem_pct = $10,
+			total_disk = CASE WHEN $11 > 0 THEN $11 ELSE total_disk END,
+			used_disk_pct = $12,
+			agent_version = CASE WHEN $13 <> '' THEN $13 ELSE agent_version END,
+			av_engine = CASE WHEN $14 <> '' THEN $14 ELSE av_engine END,
+			av_status = CASE WHEN $15 <> '' THEN $15 ELSE av_status END,
+			freeze_mode = CASE WHEN $16 <> '' THEN $16 ELSE freeze_mode END,
+			remote_addr = CASE WHEN $17 <> '' THEN $17 ELSE remote_addr END,
+			remote_fingerprint = CASE WHEN $18 <> '' THEN $18 ELSE remote_fingerprint END,
 			last_seen_at = NOW(),
 			updated_at = NOW()
 		WHERE id = $1
-		RETURNING id, org_id, name, hostname, os, arch, platform_name, cpu_count, local_ip, total_mem, used_mem_pct, total_disk, used_disk_pct, agent_version, av_engine, av_status, freeze_mode, remote_addr, remote_fingerprint, last_seen_at, created_at, updated_at`,
-		deviceID, hb.Hostname, hb.OS, hb.Arch, hb.PlatformName, hb.CPUCount, hb.LocalIP,
+		RETURNING id, org_id, name, hostname, os, arch, platform_name, cpu_count, used_cpu_pct, local_ip, total_mem, used_mem_pct, total_disk, used_disk_pct, agent_version, av_engine, av_status, freeze_mode, remote_addr, remote_fingerprint, last_seen_at, created_at, updated_at`,
+		deviceID, hb.Hostname, hb.OS, hb.Arch, hb.PlatformName, hb.CPUCount, hb.UsedCPUPct, hb.LocalIP,
 		hb.TotalMem, hb.UsedMemPct, hb.TotalDisk, hb.UsedDiskPct, hb.AgentVersion,
 		hb.AVEngine, hb.AVStatus, hb.FreezeMode, hb.RemoteAddr, hb.RemoteFingerprint,
-	).Scan(&d.ID, &d.OrgID, &d.Name, &d.Hostname, &d.OS, &d.Arch, &d.PlatformName, &d.CPUCount, &d.LocalIP,
+	).Scan(&d.ID, &d.OrgID, &d.Name, &d.Hostname, &d.OS, &d.Arch, &d.PlatformName, &d.CPUCount, &d.UsedCPUPct, &d.LocalIP,
 		&d.TotalMem, &d.UsedMemPct, &d.TotalDisk, &d.UsedDiskPct, &d.AgentVersion, &d.AVEngine, &d.AVStatus,
 		&d.FreezeMode, &d.RemoteAddr, &d.RemoteFingerprint, &d.LastSeenAt, &d.CreatedAt, &d.UpdatedAt)
 	if errors.Is(err, pgx.ErrNoRows) {
@@ -594,7 +600,7 @@ func (p *PostgresStore) GetOverview(ctx context.Context, orgID string) (OrgOverv
 		ByOS:       map[string]int{},
 		ByAVStatus: map[string]int{},
 	}
-	var memSum, diskSum float64
+	var cpuSum, memSum, diskSum float64
 	for _, d := range devs {
 		ov.TotalDevices++
 		if d.Online {
@@ -610,10 +616,12 @@ func (p *PostgresStore) GetOverview(ctx context.Context, orgID string) (OrgOverv
 			avKey = "unknown"
 		}
 		ov.ByAVStatus[avKey]++
+		cpuSum += d.UsedCPUPct
 		memSum += d.UsedMemPct
 		diskSum += d.UsedDiskPct
 	}
 	if ov.TotalDevices > 0 {
+		ov.AvgCPUPct = cpuSum / float64(ov.TotalDevices)
 		ov.AvgMemPct = memSum / float64(ov.TotalDevices)
 		ov.AvgDiskPct = diskSum / float64(ov.TotalDevices)
 	}

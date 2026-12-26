@@ -55,6 +55,7 @@ export interface Device {
   arch: string
   platform_name: string
   cpu_count: number
+  used_cpu_pct: number
   local_ip: string
   total_mem: number
   used_mem_pct: number
@@ -119,6 +120,7 @@ export interface OrgOverview {
   pending_tasks: number
   running_tasks: number
   failed_tasks: number
+  avg_cpu_pct: number
   avg_mem_pct: number
   avg_disk_pct: number
   by_os: Record<string, number>
@@ -126,3 +128,17 @@ export interface OrgOverview {
   latest_rule?: RuleRelease
   recent_audit: AuditLog[]
 }
+
+export interface PatrolDeviceState {
+  device_id: string
+  online: boolean
+  allow_patrol: boolean
+  allow_control: boolean
+  viewers: number
+}
+
+export interface PatrolOnlineResp {
+  device_ids: string[]
+  states: PatrolDeviceState[]
+}
+

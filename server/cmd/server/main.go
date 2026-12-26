@@ -77,7 +77,7 @@ func main() {
 		}),
 		ReadHeaderTimeout: 10 * time.Second,
 		ReadTimeout:       30 * time.Second,
-		WriteTimeout:      30 * time.Second,
+		WriteTimeout:      0, // Allow long-lived patrol streams (per-frame deadlines applied in patrol hub).
 		IdleTimeout:       60 * time.Second,
 	}
 

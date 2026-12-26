@@ -17,6 +17,7 @@ import (
 	"time"
 
 	"github.com/wwiinnddyy/LanDevices/server/internal/auth"
+	"github.com/wwiinnddyy/LanDevices/server/internal/patrol"
 	"github.com/wwiinnddyy/LanDevices/server/internal/rbac"
 	"github.com/wwiinnddyy/LanDevices/server/internal/store"
 )
@@ -35,6 +36,7 @@ type Config struct {
 type Server struct {
 	store    store.Store
 	verifier *auth.Verifier
+	patrol   *patrol.Hub
 	cfg      Config
 	mux      *http.ServeMux
 }
@@ -57,6 +59,7 @@ func New(st store.Store, verifier *auth.Verifier, cfg Config) *Server {
 	s := &Server{
 		store:    st,
 		verifier: verifier,
+		patrol:   patrol.NewHub(),
 		cfg:      cfg,
 		mux:      http.NewServeMux(),
 	}
@@ -81,6 +84,7 @@ func (s *Server) routes() {
 	s.mux.HandleFunc("POST /api/v1/agent/heartbeat", s.requireDevice(s.handleHeartbeat))
 	s.mux.HandleFunc("GET /api/v1/agent/tasks", s.requireDevice(s.handleAgentClaimTasks))
 	s.mux.HandleFunc("POST /api/v1/agent/tasks/{taskID}/result", s.requireDevice(s.handleAgentTaskResult))
+	s.mux.HandleFunc("GET /api/v1/agent/patrol/ws", s.requireDevice(s.handleAgentPatrolWS))
 
 	// Console authenticated user endpoints
 	s.mux.HandleFunc("GET /api/v1/me", s.requireUser(s.handleMe))
@@ -101,6 +105,8 @@ func (s *Server) routes() {
 	s.mux.HandleFunc("GET /api/v1/orgs/{orgID}/devices", s.requireOrgPerm(rbac.PermDeviceRead, s.handleListDevices))
 	s.mux.HandleFunc("GET /api/v1/orgs/{orgID}/devices/{deviceID}", s.requireOrgPerm(rbac.PermDeviceRead, s.handleGetDevice))
 	s.mux.HandleFunc("DELETE /api/v1/orgs/{orgID}/devices/{deviceID}", s.requireOrgPerm(rbac.PermDeviceWrite, s.handleDeleteDevice))
+	s.mux.HandleFunc("GET /api/v1/orgs/{orgID}/patrol/online", s.requireOrgPerm(rbac.PermDeviceRead, s.handlePatrolOnline))
+	s.mux.HandleFunc("GET /api/v1/orgs/{orgID}/devices/{deviceID}/patrol/ws", s.requireOrgPerm(rbac.PermDeviceRead, s.handleViewerPatrolWS))
 
 	s.mux.HandleFunc("GET /api/v1/orgs/{orgID}/tasks", s.requireOrgPerm(rbac.PermTaskRead, s.handleListTasks))
 	s.mux.HandleFunc("POST /api/v1/orgs/{orgID}/tasks", s.requireOrgPerm(rbac.PermTaskCreate, s.handleCreateTasks))
@@ -162,7 +168,11 @@ func (s *Server) requireUser(next http.HandlerFunc) http.HandlerFunc {
 
 func (s *Server) authenticateUser(r *http.Request) (auth.Principal, bool) {
 	if s.cfg.DevAuthMode {
-		if raw := strings.TrimSpace(r.Header.Get("X-Dev-User")); raw != "" {
+		raw := strings.TrimSpace(r.Header.Get("X-Dev-User"))
+		if raw == "" {
+			raw = strings.TrimSpace(r.URL.Query().Get("dev_user"))
+		}
+		if raw != "" {
 			if decoded, err := url.PathUnescape(raw); err == nil {
 				raw = decoded
 			}
@@ -181,11 +191,13 @@ func (s *Server) authenticateUser(r *http.Request) (auth.Principal, bool) {
 		}
 	}
 	hdr := r.Header.Get("Authorization")
-	if !strings.HasPrefix(hdr, "Bearer ") || s.verifier == nil {
-		return auth.Principal{}, false
+	tok := ""
+	if strings.HasPrefix(hdr, "Bearer ") {
+		tok = strings.TrimSpace(strings.TrimPrefix(hdr, "Bearer "))
+	} else {
+		tok = strings.TrimSpace(r.URL.Query().Get("access_token"))
 	}
-	tok := strings.TrimSpace(strings.TrimPrefix(hdr, "Bearer "))
-	if tok == "" {
+	if tok == "" || s.verifier == nil {
 		return auth.Principal{}, false
 	}
 	p, err := s.verifier.Verify(r.Context(), tok)
@@ -591,6 +603,49 @@ func (s *Server) handleAgentClaimTasks(w http.ResponseWriter, r *http.Request) {
 		tasks = []store.Task{}
 	}
 	writeJSON(w, http.StatusOK, tasks)
+}
+
+func (s *Server) handleAgentPatrolWS(w http.ResponseWriter, r *http.Request) {
+	dev := deviceFrom(r)
+	s.patrol.ServeAgentWS(w, r, dev.ID)
+}
+
+func (s *Server) handlePatrolOnline(w http.ResponseWriter, r *http.Request) {
+	orgID := r.PathValue("orgID")
+	devs, err := s.store.ListDevices(r.Context(), orgID, store.DeviceFilter{})
+	if err != nil {
+		writeErr(w, http.StatusInternalServerError, err.Error())
+		return
+	}
+	allowed := make(map[string]struct{}, len(devs))
+	for _, d := range devs {
+		allowed[d.ID] = struct{}{}
+	}
+	states := s.patrol.OnlineStates(allowed)
+	ids := make([]string, 0, len(states))
+	for _, st := range states {
+		ids = append(ids, st.DeviceID)
+	}
+	if states == nil {
+		states = []patrol.DeviceState{}
+	}
+	writeJSON(w, http.StatusOK, map[string]any{
+		"device_ids": ids,
+		"states":     states,
+	})
+}
+
+func (s *Server) handleViewerPatrolWS(w http.ResponseWriter, r *http.Request) {
+	orgID := r.PathValue("orgID")
+	devID := r.PathValue("deviceID")
+	if _, err := s.store.GetDevice(r.Context(), orgID, devID); err != nil {
+		writeErr(w, http.StatusNotFound, "设备不存在")
+		return
+	}
+	mem := memberFrom(r)
+	canControl := rbac.Allow(mem.Role, rbac.PermTaskCreate)
+	mode := r.URL.Query().Get("mode")
+	s.patrol.ServeViewerWS(w, r, devID, mode, canControl)
 }
 
 func (s *Server) handleAgentTaskResult(w http.ResponseWriter, r *http.Request) {

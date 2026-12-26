@@ -2,6 +2,7 @@ package app
 
 import (
 	"fmt"
+	"math"
 
 	"github.com/ELY-Open-Source/CrychicUI/button"
 	"github.com/ELY-Open-Source/CrychicUI/display"
@@ -9,69 +10,100 @@ import (
 	"github.com/ELY-Open-Source/CrychicUI/kit"
 	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
+	"github.com/wwiinnddyy/LanDevices/internal/cleaner"
 	"github.com/wwiinnddyy/LanDevices/internal/sysinfo"
 )
 
 func (a *App) devicePage() {
 	info := a.hostInfo.Get
-	ui.Column().BaseStyle(colBase, s.Gap(16)).Style(fillW).Children(func() {
-		ui.Box().BaseStyle(rowBase, s.Gap(16), s.Padding(10, 6, 8, 6)).Style(fillW).Children(func() {
-			iconTile("laptop", s.Palette.Accent)
+	ui.Column().BaseStyle(colBase, s.Gap(18), s.Padding(12, 0, 8, 0)).Style(fillW).Children(func() {
+		// Clean open header
+		ui.Box().BaseStyle(rowBase, s.Gap(16), s.Padding(6, 6, 4, 6)).Style(fillW).Children(func() {
+			iconTile("activity", s.Palette.Accent)
 			ui.Column().BaseStyle(colBase, s.Gap(2)).Style(flexGrow).Children(func() {
 				ui.Box().BaseStyle(rowBase, s.Gap(8)).Children(func() {
-					ui.Text(func() string { return info().Hostname }).Style(bold, s.FontSize(kit.Rem(1.18)), single)
-					kit.Chip("本机", s.Palette.Accent)
-					kit.Chip("本地独立模式", s.Palette.TextMuted)
+					ui.Text("性能看板").Style(bold, s.FontSize(kit.Rem(1.38)), single)
+					ui.DynamicOn(a.perfRunning.Get, func(on bool) {
+						if on {
+							kit.Chip("实时采样中", s.Palette.Success)
+						} else {
+							kit.Chip("已暂停", s.Palette.TextMuted)
+						}
+					})
 				})
 				kit.Muted(func() string {
-					return fmt.Sprintf("%s · %d 核心 · 运行时长 %s", info().PlatformName, info().CPUCount, sysinfo.FormatUptime(info().Uptime))
-				}).Style(s.FontSize(kit.Rem(0.82)))
+					d := info()
+					return fmt.Sprintf("%s · %s · %d 核 · 运行 %s", d.Hostname, d.PlatformName, d.CPUCount, sysinfo.FormatUptime(d.Uptime))
+				}).Style(s.FontSize(kit.Rem(0.84)))
 			})
-			button.CopyButton("复制 IP", func() string { return info().LocalIP }, button.CopyButtonOptions{
-				OnCopy: func() { a.showNotice(LogInfo, "已复制本机 IP 地址") },
-			})
-			button.RefreshButton("刷新信息", a.refreshingInfo.Get, a.RefreshHostInfo)
+			button.Outline(func() string {
+				if a.perfRunning.Get() {
+					return "暂停采样"
+				}
+				return "继续采样"
+			}, a.TogglePerfSampling)
+			button.RefreshButton("刷新", a.refreshingInfo.Get, a.RefreshHostInfo)
 			button.Solid("垃圾清理", func() { a.activePage.Set(PageCleaner) })
 		})
 
+		// 3 live KPI cards
+		arrive := kit.Stagger()
+		ui.Box().BaseStyle(rowBase, s.Gap(16)).Style(fillW).Children(func() {
+			arrive(kpiCard("cpu", "CPU 占用", func() string {
+				return fmt.Sprintf("%.1f%%", clampPct(info().UsedCPUPct))
+			}, func() string {
+				return fmt.Sprintf("%d 逻辑核心 · 峰值 %.0f%%", info().CPUCount, seriesMax(a.cpuHistory.Get()))
+			}, s.Palette.Accent))
+			arrive(kpiCard("layers", "内存占用", func() string {
+				return fmt.Sprintf("%.1f%%", clampPct(info().UsedMemPct))
+			}, func() string {
+				d := info()
+				if d.TotalMem == 0 {
+					return "暂不可用"
+				}
+				used := float64(d.TotalMem-d.FreeMem) / (1024 * 1024 * 1024)
+				tot := float64(d.TotalMem) / (1024 * 1024 * 1024)
+				return fmt.Sprintf("%.1f / %.1f GB", used, tot)
+			}, s.Palette.Success))
+			arrive(kpiCard("hard-drive", "系统盘占用", func() string {
+				return fmt.Sprintf("%.1f%%", clampPct(info().UsedDiskPct))
+			}, func() string {
+				d := info()
+				return fmt.Sprintf("%s · 可用 %s", d.DiskPath, cleaner.FormatBytes(int64(d.FreeDisk)))
+			}, s.Palette.Warning))
+		})
+
+		// 2 real-time smooth area trend charts
+		ui.Box().BaseStyle(s.Direction(s.Horizontal), s.Align(s.Stretch), s.Gap(16)).Style(fillW).Children(func() {
+			a.perfChartCard("CPU 使用率趋势", a.cpuHistory, s.Palette.Accent)
+			a.perfChartCard("内存使用率趋势", a.memHistory, s.Palette.Success)
+		})
+
+		// Hardware & Storage + Enrollment summary row
 		ui.Box().BaseStyle(s.Direction(s.Horizontal), s.Align(s.Start), s.Gap(16)).Style(fillW).Children(func() {
 			floatCard().Style(s.Grow(3), s.MinWidth(0)).Children(func() {
-				kit.CardHead("cpu", "硬件与系统信息", nil)
+				kit.CardHead("laptop", "设备概览", func() {
+					button.CopyButton("复制 IP", func() string { return info().LocalIP }, button.CopyButtonOptions{
+						OnCopy: func() { a.showNotice(LogInfo, "已复制本机 IP 地址") },
+					})
+				})
 				ui.Box().BaseStyle(s.Padding(14, 16)).Style(fillW).Children(func() {
 					display.DescriptionList(func() []display.KeyValuePair {
 						d := info()
 						return []display.KeyValuePair{
-							{ID: "host", Key: "设备主机名", Value: d.Hostname},
-							{ID: "os", Key: "操作系统", Value: d.PlatformName},
-							{ID: "cpu", Key: "CPU 逻辑核心", Value: fmt.Sprintf("%d 核", d.CPUCount)},
-							{ID: "ip", Key: "本机 IP 地址", Value: d.LocalIP},
-							{ID: "uptime", Key: "连续运行时长", Value: sysinfo.FormatUptime(d.Uptime)},
-							{ID: "home", Key: "用户主目录", Value: d.HomeDir},
-							{ID: "temp", Key: "临时目录", Value: d.TempDir},
+							{ID: "host", Key: "主机名", Value: d.Hostname},
+							{ID: "os", Key: "系统", Value: d.PlatformName},
+							{ID: "ip", Key: "本机 IP", Value: d.LocalIP},
+							{ID: "uptime", Key: "运行时长", Value: sysinfo.FormatUptime(d.Uptime)},
 						}
 					})
 				})
 			})
 
-			ui.Column().BaseStyle(colBase, s.Gap(16)).Style(s.Grow(2), s.MinWidth(320)).Children(func() {
+			ui.Column().BaseStyle(colBase, s.Gap(16)).Style(s.Grow(2), s.MinWidth(300)).Children(func() {
 				floatCard().Style(fillW).Children(func() {
-					kit.CardHead("hard-drive", "实时资源概况", nil)
-					ui.Column().BaseStyle(colBase, s.Gap(16), s.Padding(16)).Style(fillW).Children(func() {
-						ui.Box().BaseStyle(rowBase, s.Justify(s.SpaceAround), s.Gap(8)).Style(fillW).Children(func() {
-							ui.Show(func() bool { return info().TotalMem > 0 && info().FreeMem > 0 }, func() {
-								ui.Column().BaseStyle(colBase, s.Align(s.Center), s.Gap(2)).Children(func() {
-									feedback.Gauge("物理内存占用", func() float64 { return clampPct(info().UsedMemPct) }, 0, 100, feedback.GaugeOptions{Format: "%.0f%%"})
-									kit.Muted("物理内存").Style(s.FontSize(kit.Rem(0.78)))
-								})
-							})
-							ui.Show(func() bool { return info().TotalDisk > 0 }, func() {
-								ui.Column().BaseStyle(colBase, s.Align(s.Center), s.Gap(2)).Children(func() {
-									feedback.Gauge("系统盘占用", func() float64 { return clampPct(info().UsedDiskPct) }, 0, 100, feedback.GaugeOptions{Format: "%.0f%%"})
-									kit.Muted(func() string { return "系统盘 " + info().DiskPath }).Style(s.FontSize(kit.Rem(0.78)))
-								})
-							})
-						})
-
+					kit.CardHead("hard-drive", "系统盘空间", nil)
+					ui.Box().BaseStyle(s.Padding(16)).Style(fillW).Children(func() {
 						ui.Show(func() bool { return info().TotalDisk > 0 }, func() {
 							totalGB := float64(a.hostInfo.Peek().TotalDisk) / (1024 * 1024 * 1024)
 							if totalGB < 1 {
@@ -82,8 +114,8 @@ func (a *App) devicePage() {
 								used := float64(d.TotalDisk-d.FreeDisk) / (1024 * 1024 * 1024)
 								free := float64(d.FreeDisk) / (1024 * 1024 * 1024)
 								return []feedback.StoragePart{
-									{ID: "used", Name: "已用空间", Size: used, Color: s.Palette.Accent},
-									{ID: "free", Name: "可用空间", Size: free, Color: s.Palette.BorderStrong},
+									{ID: "used", Name: "已用", Size: used, Color: s.Palette.Accent},
+									{ID: "free", Name: "可用", Size: free, Color: s.Palette.BorderStrong},
 								}
 							}, totalGB*1.001, feedback.StorageBarOptions{Format: "%.1f GB"})
 						})
@@ -91,17 +123,126 @@ func (a *App) devicePage() {
 				})
 
 				floatCard().Style(fillW).Children(func() {
-					kit.CardHead("globe", "集控服务端接入", nil)
-					ui.Column().BaseStyle(colBase, s.Gap(12), s.Padding(16)).Style(fillW).Children(func() {
-						feedback.Alert(
-							feedback.ToneInfo,
-							"未连接集控平台",
-							"当前作为独立客户端运行；后续服务端上线后，可在“系统设置”中填写集控地址完成设备纳管。",
-						)
-						button.Outline("前往接入设置", func() { a.activePage.Set(PageSettings) }).Style(s.AlignSelf(s.Start))
+					kit.CardHead("globe", "集控服务", nil)
+					ui.Column().BaseStyle(colBase, s.Gap(10), s.Padding(14, 16)).Style(fillW).Children(func() {
+						kit.Muted(func() string {
+							if a.agentConnected.Get() {
+								return "已连接集控平台：" + a.agentServerURL.Get()
+							}
+							return "当前尚未接入集控平台，前往系统设置填写服务地址与接入令牌。"
+						}).Style(s.FontSize(kit.Rem(0.82)))
+						button.Outline("前往设置", func() { a.activePage.Set(PageSettings) }).Style(s.AlignSelf(s.Start))
 					})
 				})
 			})
 		})
 	})
+}
+
+func (a *App) perfChartCard(title string, series *ui.Signal[[]float64], color s.Color) {
+	floatCard().Style(s.Grow(1), s.MinWidth(0)).Children(func() {
+		ui.Box().BaseStyle(rowBase, s.Justify(s.SpaceBetween), s.Padding(12, 16, 4, 16)).Style(fillW).Children(func() {
+			ui.Text(title).Style(bold, s.FontSize(kit.Rem(0.9)))
+			kit.Muted(func() string {
+				vals := series.Get()
+				if len(vals) == 0 {
+					return "采样中…"
+				}
+				return fmt.Sprintf("当前 %.1f%% · 平均 %.1f%%", vals[len(vals)-1], seriesAvg(vals))
+			}).Style(s.FontSize(kit.Rem(0.76)))
+		})
+
+		ui.Box().BaseStyle(s.Padding(4, 14, 12, 14)).Style(fillW).Children(func() {
+			ui.Box().Style(fillW, s.Height(128)).Children(func() {
+				// Crisp Y-axis labels aligned to the 100%, 50%, 0% grid lines.
+				ui.Column().BaseStyle(colBase, s.Justify(s.SpaceBetween)).Style(
+					s.Position(s.Absolute),
+					s.Left(0),
+					s.Top(0),
+					s.Bottom(6),
+					s.Width(32),
+				).Children(func() {
+					kit.Muted("100%").Style(s.FontSize(kit.Rem(0.68)))
+					kit.Muted("50%").Style(s.FontSize(kit.Rem(0.68)))
+					kit.Muted("0%").Style(s.FontSize(kit.Rem(0.68)))
+				})
+
+				canvas := ui.Box().Style(filled)
+				canvas.Draw(func(p *ui.Painter, r ui.Rect) {
+					padL, padR, padT, padB := float32(36), float32(4), float32(8), float32(12)
+					cw := r.W - padL - padR
+					ch := r.H - padT - padB
+					if cw <= 10 || ch <= 10 {
+						return
+					}
+					// Subtle grid lines at 0%, 50%, 100%
+					gridCol := s.Palette.Border.Alpha(0.75)
+					for _, pct := range []float32{0, 0.5, 1} {
+						y := r.Y + padT + ch*(1-pct)
+						var line ui.Path
+						line.MoveTo(r.X+padL, y)
+						line.LineTo(r.X+padL+cw, y)
+						p.StrokePath(&line, 1, gridCol)
+					}
+
+					vals := series.Peek()
+					if len(vals) < 2 {
+						return
+					}
+					const maxPts = 60
+					stepX := cw / float32(maxPts-1)
+					offset := maxPts - len(vals)
+					if offset < 0 {
+						vals = vals[len(vals)-maxPts:]
+						offset = 0
+					}
+
+					var strokePath, fillPath ui.Path
+					for i, v := range vals {
+						x := r.X + padL + float32(offset+i)*stepX
+						y := r.Y + padT + ch*(1-float32(math.Max(0, math.Min(100, v))/100.0))
+						if i == 0 {
+							strokePath.MoveTo(x, y)
+							fillPath.MoveTo(x, r.Y+padT+ch)
+							fillPath.LineTo(x, y)
+						} else {
+							strokePath.LineTo(x, y)
+							fillPath.LineTo(x, y)
+						}
+						if i == len(vals)-1 {
+							fillPath.LineTo(x, r.Y+padT+ch)
+							fillPath.Close()
+						}
+					}
+					p.FillPath(&fillPath, color.Alpha(0.16))
+					p.StrokePath(&strokePath, 2.2, color)
+				})
+				ui.Effect(func() {
+					series.Get()
+					canvas.Repaint()
+				})
+			})
+		})
+	})
+}
+
+func seriesMax(vals []float64) float64 {
+	var m float64
+	for _, v := range vals {
+		if v > m {
+			m = v
+		}
+	}
+	return m
+}
+
+func seriesAvg(vals []float64) float64 {
+	if len(vals) == 0 {
+		return 0
+	}
+	var sum float64
+	for _, v := range vals {
+		sum += v
+	}
+	return sum / float64(len(vals))
 }

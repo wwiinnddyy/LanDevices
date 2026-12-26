@@ -11,6 +11,7 @@ import (
 	"github.com/ELY-Open-Source/CrychicUI/sound"
 	"github.com/egoist/mygo"
 	"github.com/egoist/mygo/ui"
+	"github.com/wwiinnddyy/LanDevices/internal/agent"
 	"github.com/wwiinnddyy/LanDevices/internal/auth"
 	"github.com/wwiinnddyy/LanDevices/internal/av"
 	"github.com/wwiinnddyy/LanDevices/internal/cleaner"
@@ -27,11 +28,12 @@ type WindowActions struct {
 
 // Options lets tests inject custom backends or host info collectors.
 type Options struct {
-	Cleaner     cleaner.Cleaner
-	AV          av.Engine
-	Auth        auth.Provider
-	CollectInfo func() sysinfo.Info
-	Window      WindowActions
+	Cleaner         cleaner.Cleaner
+	AV              av.Engine
+	Auth            auth.Provider
+	AgentConfigPath string
+	CollectInfo     func() sysinfo.Info
+	Window          WindowActions
 }
 
 // App holds the reactive state and actions for the LanDevices desktop client.
@@ -41,10 +43,27 @@ type App struct {
 	avEngine     av.Engine
 	remoteHost   *remote.Host
 	remoteClient *remote.Client
+	agentClient  *agent.Client
 	authProvider auth.Provider
 	collectInfo  func() sysinfo.Info
-	winActions  WindowActions
-	maximized   *ui.Signal[bool]
+	winActions   WindowActions
+	maximized    *ui.Signal[bool]
+
+	// Performance dashboard live telemetry
+	perfRunning    *ui.Signal[bool]
+	cpuHistory     *ui.Signal[[]float64]
+	memHistory     *ui.Signal[[]float64]
+	cancelPerfLoop context.CancelFunc
+
+	// Outbound management & remote patrol connection
+	agentConnected    *ui.Signal[bool]
+	agentServerURL    *ui.Signal[string]
+	agentEnrollToken  *ui.Signal[string]
+	agentDeviceID     *ui.Signal[string]
+	agentAllowPatrol  *ui.Signal[bool]
+	agentAllowControl *ui.Signal[bool]
+	agentBusy         *ui.Signal[bool]
+	agentStatusMsg    *ui.Signal[string]
 
 	// Navigation & notices
 	activePage *ui.Signal[string]
@@ -155,7 +174,6 @@ type App struct {
 	darkIconState *ui.Signal[bool]
 	soundEnabled  *ui.Signal[bool]
 	soundVolume   *ui.Signal[float64]
-	serverURL     *ui.Signal[string]
 	deviceAlias   *ui.Signal[string]
 	heartbeatSec  *ui.Signal[float64]
 	autoScan      *ui.Signal[bool]
@@ -294,10 +312,91 @@ func NewWithOptions(opts Options) *App {
 		darkIconState:  ui.NewSignal(false),
 		soundEnabled:   ui.NewSignal(true),
 		soundVolume:    ui.NewSignal(70.0),
-		serverURL:      ui.NewSignal(""),
 		deviceAlias:    ui.NewSignal(info.Hostname),
 		heartbeatSec:   ui.NewSignal(30.0),
 		autoScan:       ui.NewSignal(true),
+		perfRunning:       ui.NewSignal(true),
+		cpuHistory:        ui.NewSignalFunc([]float64{clampPct(info.UsedCPUPct)}, slices.Equal),
+		memHistory:        ui.NewSignalFunc([]float64{clampPct(info.UsedMemPct)}, slices.Equal),
+		agentConnected:    ui.NewSignal(false),
+		agentServerURL:    ui.NewSignal(""),
+		agentEnrollToken:  ui.NewSignal(""),
+		agentDeviceID:     ui.NewSignal(""),
+		agentAllowPatrol:  ui.NewSignal(true),
+		agentAllowControl: ui.NewSignal(true),
+		agentBusy:         ui.NewSignal(false),
+		agentStatusMsg:    ui.NewSignal(""),
+	}
+
+	hooks := agent.RuntimeHooks{
+		CollectInfo: a.collectInfo,
+		AVInfo: func() (string, string) {
+			st := a.avStatus.Peek()
+			status := "unknown"
+			if st.Available {
+				if st.Enabled {
+					status = "ready"
+				} else {
+					status = "disabled"
+				}
+			}
+			return a.avEngine.Name(), status
+		},
+		FreezeMode: func() string { return a.freezeMode.Peek() },
+		RemoteInfo: func() (string, string) {
+			if a.rcHostRunning.Peek() {
+				return a.rcHostAddr.Peek(), a.rcHostFP.Peek()
+			}
+			return "", ""
+		},
+		RunQuickAVScan: func(ctx context.Context) (bool, string, error) {
+			res, err := a.avEngine.Scan(ctx, av.ScanQuick, "")
+			if err != nil {
+				return false, "", err
+			}
+			return res.Clean, res.Output, nil
+		},
+		RunSafeClean: func(ctx context.Context) (int, int64, error) {
+			snap, err := a.cleaner.Scan(ctx, nil)
+			if err != nil {
+				return 0, 0, err
+			}
+			sel := map[string]bool{}
+			for _, tr := range snap.Targets {
+				if tr.Risk != cleaner.RiskCaution && (tr.Files > 0 || tr.Size > 0) {
+					sel[tr.TargetID] = true
+				}
+			}
+			if len(sel) == 0 {
+				return 0, 0, nil
+			}
+			rep, err := a.cleaner.Clean(ctx, snap, sel, nil)
+			return rep.DeletedFiles, rep.FreedBytes, err
+		},
+		OnEvent: func(msg string) {
+			a.post(func() {
+				a.appendLog("集控", LogInfo, a.hostInfo.Peek().Hostname, msg)
+			})
+		},
+	}
+	if opts.AgentConfigPath != "" {
+		a.agentClient = agent.NewWithPath(opts.AgentConfigPath, hooks)
+	} else {
+		a.agentClient = agent.New(hooks)
+	}
+	if a.agentClient.IsEnrolled() {
+		cfg := a.agentClient.Config()
+		a.agentConnected.Set(true)
+		a.agentServerURL.Set(cfg.ServerURL)
+		a.agentDeviceID.Set(cfg.DeviceID)
+		a.agentAllowPatrol.Set(cfg.AllowPatrol)
+		a.agentAllowControl.Set(cfg.AllowControl)
+		if cfg.DeviceName != "" {
+			a.deviceAlias.Set(cfg.DeviceName)
+		}
+		if cfg.HeartbeatSec >= 5 {
+			a.heartbeatSec.Set(float64(cfg.HeartbeatSec))
+		}
 	}
 
 	a.issueCount = ui.NewMemo(func() int {
@@ -537,6 +636,7 @@ func (a *App) RefreshHostInfo() {
 	a.refreshingInfo.Set(true)
 	info := a.collectInfo()
 	a.hostInfo.Set(info)
+	a.pushPerfSample(info)
 	a.appendLog("系统", LogInfo, info.Hostname, "已刷新本机硬件与存储空间信息")
 	a.showNotice(LogInfo, "已刷新本机信息")
 	if a.ctx != nil {
@@ -546,6 +646,126 @@ func (a *App) RefreshHostInfo() {
 	} else {
 		a.refreshingInfo.Set(false)
 	}
+}
+
+func (a *App) pushPerfSample(info sysinfo.Info) {
+	const maxPts = 60
+	cpuNext := append(slices.Clone(a.cpuHistory.Peek()), clampPct(info.UsedCPUPct))
+	if len(cpuNext) > maxPts {
+		cpuNext = cpuNext[len(cpuNext)-maxPts:]
+	}
+	memNext := append(slices.Clone(a.memHistory.Peek()), clampPct(info.UsedMemPct))
+	if len(memNext) > maxPts {
+		memNext = memNext[len(memNext)-maxPts:]
+	}
+	a.cpuHistory.Set(cpuNext)
+	a.memHistory.Set(memNext)
+}
+
+// TogglePerfSampling pauses or resumes periodic CPU/memory dashboard sampling.
+func (a *App) TogglePerfSampling() {
+	next := !a.perfRunning.Peek()
+	a.perfRunning.Set(next)
+	if next {
+		info := a.collectInfo()
+		a.hostInfo.Set(info)
+		a.pushPerfSample(info)
+		a.showNotice(LogInfo, "已继续性能实时采样")
+	} else {
+		a.showNotice(LogInfo, "已暂停性能实时采样")
+	}
+}
+
+// StartBackgroundServices starts live performance sampling and auto-reconnects an enrolled agent.
+func (a *App) StartBackgroundServices() {
+	if a.cancelPerfLoop == nil {
+		ctx, cancel := context.WithCancel(context.Background())
+		a.cancelPerfLoop = cancel
+		go func() {
+			// Take an early baseline delta so the chart shows live CPU load promptly.
+			t := time.NewTicker(1500 * time.Millisecond)
+			defer t.Stop()
+			for {
+				select {
+				case <-ctx.Done():
+					return
+				case <-t.C:
+					if !a.perfRunning.Peek() {
+						continue
+					}
+					info := a.collectInfo()
+					a.post(func() {
+						a.hostInfo.Set(info)
+						a.pushPerfSample(info)
+					})
+				}
+			}
+		}()
+	}
+	if a.agentClient != nil && a.agentClient.IsEnrolled() {
+		a.agentClient.Start()
+	}
+}
+
+// EnrollAgent registers this client with the central console and begins live patrol reporting.
+func (a *App) EnrollAgent() {
+	if a.agentBusy.Peek() {
+		return
+	}
+	srvURL := strings.TrimSpace(a.agentServerURL.Peek())
+	token := strings.TrimSpace(a.agentEnrollToken.Peek())
+	alias := strings.TrimSpace(a.deviceAlias.Peek())
+	hb := int(a.heartbeatSec.Peek())
+	allowPatrol := a.agentAllowPatrol.Peek()
+	allowControl := a.agentAllowControl.Peek()
+
+	a.agentBusy.Set(true)
+	a.agentStatusMsg.Set("正在接入集控服务…")
+	go func() {
+		ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
+		defer cancel()
+		cfg, err := a.agentClient.Enroll(ctx, srvURL, token, alias, hb, allowPatrol, allowControl)
+		a.post(func() {
+			a.agentBusy.Set(false)
+			if err != nil {
+				a.agentStatusMsg.Set(err.Error())
+				a.showNotice(LogWarn, err.Error())
+				return
+			}
+			a.agentServerURL.Set(cfg.ServerURL)
+			a.agentEnrollToken.Set("")
+			a.agentDeviceID.Set(cfg.DeviceID)
+			a.agentConnected.Set(true)
+			a.agentStatusMsg.Set("已成功接入并开启巡视通道")
+			a.agentClient.Start()
+			a.appendLog("集控", LogOK, a.hostInfo.Peek().Hostname, "已接入集控服务："+cfg.ServerURL)
+			a.showNotice(LogOK, "已接入集控服务")
+		})
+	}()
+}
+
+// DisconnectAgent unlinks this client from the central console and stops remote patrol streaming.
+func (a *App) DisconnectAgent() {
+	if a.agentClient != nil {
+		a.agentClient.Disconnect()
+	}
+	a.agentConnected.Set(false)
+	a.agentDeviceID.Set("")
+	a.agentStatusMsg.Set("已断开集控连接，恢复本地独立模式")
+	a.appendLog("集控", LogInfo, a.hostInfo.Peek().Hostname, "已断开集控服务")
+	a.showNotice(LogInfo, "已断开集控服务")
+}
+
+// ApplyAgentPrefs pushes updated patrol/control switches and heartbeat cadence to the agent.
+func (a *App) ApplyAgentPrefs() {
+	if a.agentClient == nil {
+		return
+	}
+	_ = a.agentClient.UpdatePrefs(
+		a.agentAllowPatrol.Peek(),
+		a.agentAllowControl.Peek(),
+		int(a.heartbeatSec.Peek()),
+	)
 }
 
 // StartJunkScan runs the real cross-platform cleaner scan in a background goroutine.
@@ -1405,8 +1625,15 @@ func (a *App) SendRemoteInput(ev remote.InputEvent) {
 	}()
 }
 
-// ShutdownRemote releases active QUIC host and client resources on app exit.
+// ShutdownRemote releases active background services, remote sessions, and agent tunnels on exit.
 func (a *App) ShutdownRemote() {
+	if a.cancelPerfLoop != nil {
+		a.cancelPerfLoop()
+		a.cancelPerfLoop = nil
+	}
+	if a.agentClient != nil {
+		a.agentClient.Stop()
+	}
 	a.remoteClient.Disconnect()
 	a.remoteHost.Stop()
 }

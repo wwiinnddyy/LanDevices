@@ -28,6 +28,19 @@ export function clearAuth() {
   sessionStorage.removeItem(DEV_USER_KEY)
 }
 
+export function buildPatrolWSURL(orgId: string, deviceId: string, mode: 'wall' | 'focus'): string {
+  const proto = window.location.protocol === 'https:' ? 'wss:' : 'ws:'
+  const params = new URLSearchParams({ mode })
+  const tok = getStoredToken()
+  const devUser = getDevUser()
+  if (tok) {
+    params.set('access_token', tok)
+  } else if (devUser) {
+    params.set('dev_user', devUser)
+  }
+  return `${proto}//${window.location.host}/api/v1/orgs/${encodeURIComponent(orgId)}/devices/${encodeURIComponent(deviceId)}/patrol/ws?${params.toString()}`
+}
+
 export async function api<T>(path: string, init?: RequestInit): Promise<T> {
   const headers = new Headers(init?.headers)
   if (init?.body && !headers.has('Content-Type')) {

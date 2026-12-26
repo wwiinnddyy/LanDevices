@@ -16,6 +16,7 @@ type Info struct {
 	OS           string
 	Arch         string
 	CPUCount     int
+	UsedCPUPct   float64
 	GoVersion    string
 	HomeDir      string
 	TempDir      string
