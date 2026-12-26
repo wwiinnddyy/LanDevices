@@ -13,7 +13,18 @@ import (
 	"github.com/wwiinnddyy/LanDevices/internal/av"
 	"github.com/wwiinnddyy/LanDevices/internal/cleaner"
 	"github.com/wwiinnddyy/LanDevices/internal/sysinfo"
+	"github.com/wwiinnddyy/LanDevices/internal/usb"
 )
+
+type fakeUSBProvider struct {
+	drives []usb.Drive
+}
+
+func (f *fakeUSBProvider) ListDrives() []usb.Drive { return f.drives }
+func (f *fakeUSBProvider) Eject(string) error {
+	f.drives = nil
+	return nil
+}
 
 type fakeAVEngine struct{}
 
@@ -148,6 +159,9 @@ func TestLanDevicesClientFlows(t *testing.T) {
 		Cleaner:           cleaner.NewWithProvider(testCleanerProvider{roots: []string{tmp}}),
 		AV:                fakeAVEngine{},
 		Auth:              auth.NewLogtoStub(),
+		USB: &fakeUSBProvider{drives: []usb.Drive{
+			{MountPath: `E:\`, Label: "KINGSTON", FileSystem: "exFAT", TotalBytes: 32 << 30, FreeBytes: 20 << 30, UsedPct: 37.5},
+		}},
 		AgentConfigPath:   filepath.Join(tmp, "agent_config.json"),
 		RemoteHistoryPath: filepath.Join(tmp, "remote_history.json"),
 		CollectInfo:       func() sysinfo.Info { return fakeInfo },
@@ -210,7 +224,11 @@ func TestLanDevicesClientFlows(t *testing.T) {
 	}
 	assertClean(t, tt, "antivirus")
 
-	// Freeze / Restore UI preview page.
+	// Freeze / Restore UI preview page via 工具箱 secondary menu.
+	if err := tt.Click("工具箱"); err != nil {
+		t.Fatalf("open tools submenu: %v", err)
+	}
+	tt.Frame()
 	if err := tt.Click("冰点还原"); err != nil {
 		t.Fatalf("nav freeze: %v", err)
 	}
@@ -227,7 +245,11 @@ func TestLanDevicesClientFlows(t *testing.T) {
 	}
 	assertClean(t, tt, "freeze")
 
-	// Built-in remote control page (pure Go QUIC, no external app required).
+	// Built-in remote control page via 工具箱 secondary menu.
+	if err := tt.Click("工具箱"); err != nil {
+		t.Fatalf("open tools submenu for remote: %v", err)
+	}
+	tt.Frame()
 	if err := tt.Click("远程协助"); err != nil {
 		t.Fatalf("nav remote: %v", err)
 	}
@@ -243,6 +265,31 @@ func TestLanDevicesClientFlows(t *testing.T) {
 		t.Fatalf("remote host settings missing control switch; texts=%q", tt.Texts())
 	}
 	assertClean(t, tt, "remote")
+
+	// USB Assistant page & floating popup via 工具箱 secondary menu.
+	if err := tt.Click("工具箱"); err != nil {
+		t.Fatalf("open tools submenu for usb: %v", err)
+	}
+	tt.Frame()
+	if err := tt.Click("U盘助手"); err != nil {
+		t.Fatalf("nav usb: %v", err)
+	}
+	tt.Frame()
+	if !tt.HasText("U盘助手") || !tt.HasText("KINGSTON (E:\\)") {
+		t.Fatalf("usb page missing expected drive; texts=%q", tt.Texts())
+	}
+	if err := tt.Click("预览悬浮弹窗"); err != nil {
+		t.Fatalf("open usb popup preview: %v", err)
+	}
+	tt.Frame()
+	if !tt.HasText("示例 U 盘 (E:\\)") || !tt.HasText("关闭U盘弹窗") {
+		t.Fatalf("usb popup missing expected content; texts=%q", tt.Texts())
+	}
+	if err := tt.Click("关闭U盘弹窗"); err != nil {
+		t.Fatalf("close usb popup: %v", err)
+	}
+	tt.Frame()
+	assertClean(t, tt, "usb")
 
 	// Cleaner page real scan & clean on isolated temp dir.
 	if err := tt.Click("垃圾清理"); err != nil {
@@ -301,7 +348,11 @@ func TestLanDevicesClientFlows(t *testing.T) {
 	}
 	assertClean(t, tt, "device")
 
-	// Protection page.
+	// Protection page via 更多 secondary menu.
+	if err := tt.Click("更多"); err != nil {
+		t.Fatalf("open more submenu for policies: %v", err)
+	}
+	tt.Frame()
 	if err := tt.Click("防护"); err != nil {
 		t.Fatalf("nav policies: %v", err)
 	}
@@ -312,7 +363,11 @@ func TestLanDevicesClientFlows(t *testing.T) {
 	tt.Frame()
 	assertClean(t, tt, "policies")
 
-	// Logs page.
+	// Logs page via 更多 secondary menu.
+	if err := tt.Click("更多"); err != nil {
+		t.Fatalf("open more submenu for logs: %v", err)
+	}
+	tt.Frame()
 	if err := tt.Click("日志"); err != nil {
 		t.Fatalf("nav logs: %v", err)
 	}
@@ -322,7 +377,11 @@ func TestLanDevicesClientFlows(t *testing.T) {
 	}
 	assertClean(t, tt, "logs")
 
-	// Settings page and updates entry.
+	// Settings page via 更多 secondary menu.
+	if err := tt.Click("更多"); err != nil {
+		t.Fatalf("open more submenu for settings: %v", err)
+	}
+	tt.Frame()
 	if err := tt.Click("设置"); err != nil {
 		t.Fatalf("nav settings: %v", err)
 	}

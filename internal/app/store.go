@@ -17,6 +17,7 @@ import (
 	"github.com/wwiinnddyy/LanDevices/internal/cleaner"
 	"github.com/wwiinnddyy/LanDevices/internal/remote"
 	"github.com/wwiinnddyy/LanDevices/internal/sysinfo"
+	"github.com/wwiinnddyy/LanDevices/internal/usb"
 )
 
 // WindowActions connects custom-drawn window controls to the host window.
@@ -31,6 +32,7 @@ type Options struct {
 	Cleaner           cleaner.Cleaner
 	AV                av.Engine
 	Auth              auth.Provider
+	USB               usb.Provider
 	AgentConfigPath   string
 	RemoteHistoryPath string
 	CollectInfo       func() sysinfo.Info
@@ -69,9 +71,19 @@ type App struct {
 
 	// Navigation & notices
 	activePage *ui.Signal[string]
+	dockMenu   *ui.Signal[string] // "", "menu:tools", "menu:more"
 	notice     *ui.Signal[string]
 	noticeKind *ui.Signal[LogLevel]
 	cancelNote func()
+
+	// USB removable drive assistant & popup
+	usbMonitor      *usb.Monitor
+	usbDrives       *ui.Signal[[]usb.Drive]
+	usbAutoPopup    *ui.Signal[bool]
+	usbAutoScan     *ui.Signal[bool]
+	usbPopupOpen    *ui.Signal[bool]
+	usbPopupPreview *ui.Signal[bool]
+	usbPopupDrive   *ui.Signal[usb.Drive]
 
 	// Real local device telemetry
 	hostInfo *ui.Signal[sysinfo.Info]
@@ -227,6 +239,15 @@ func NewWithOptions(opts Options) *App {
 	if ap == nil {
 		ap = auth.NewLogtoClient(auth.LogtoOptions{})
 	}
+	usbProv := opts.USB
+	if usbProv == nil {
+		usbProv = usb.NewProvider()
+	}
+	usbMon := usb.NewMonitor(usbProv, 1500*time.Millisecond)
+	initUSB := usbMon.ListDrives()
+	if initUSB == nil {
+		initUSB = []usb.Drive{}
+	}
 	collect := opts.CollectInfo
 	if collect == nil {
 		collect = sysinfo.Collect
@@ -261,6 +282,14 @@ func NewWithOptions(opts Options) *App {
 		winActions:     opts.Window,
 		maximized:      ui.NewSignal(false),
 		activePage:     ui.NewSignal(PageOverview),
+		dockMenu:       ui.NewSignal(""),
+		usbMonitor:     usbMon,
+		usbDrives:      ui.NewSignalFunc(initUSB, usb.EqualDrives),
+		usbAutoPopup:   ui.NewSignal(true),
+		usbAutoScan:    ui.NewSignal(false),
+		usbPopupOpen:   ui.NewSignal(false),
+		usbPopupPreview: ui.NewSignal(false),
+		usbPopupDrive:  ui.NewSignal(usb.Drive{}),
 		notice:         ui.NewSignal(""),
 		noticeKind:     ui.NewSignal(LogInfo),
 		hostInfo:       ui.NewSignalFunc(info, hostInfoEqual),
@@ -770,6 +799,105 @@ func (a *App) StartBackgroundServices() {
 	if a.agentClient != nil && a.agentClient.IsEnrolled() {
 		a.agentClient.Start()
 	}
+	if a.usbMonitor != nil {
+		a.usbMonitor.Start(func(ev usb.Event) {
+			drives := a.usbMonitor.ListDrives()
+			if drives == nil {
+				drives = []usb.Drive{}
+			}
+			a.post(func() {
+				a.usbDrives.Set(drives)
+				switch ev.Kind {
+				case usb.EventInsert:
+					a.appendLog("外设", LogInfo, ev.Drive.MountPath, "检测到新移动存储接入："+ev.Drive.Label)
+					if a.usbAutoPopup.Peek() {
+						a.dockMenu.Set("")
+						a.usbPopupPreview.Set(false)
+						a.usbPopupDrive.Set(ev.Drive)
+						a.usbPopupOpen.Set(true)
+					}
+					if a.usbAutoScan.Peek() {
+						a.ScanUSBDrive(ev.Drive.MountPath)
+					}
+				case usb.EventRemove:
+					a.appendLog("外设", LogInfo, ev.Drive.MountPath, "移动存储已移除："+ev.Drive.Label)
+					if a.usbPopupOpen.Peek() && !a.usbPopupPreview.Peek() && a.usbPopupDrive.Peek().MountPath == ev.Drive.MountPath {
+						a.usbPopupOpen.Set(false)
+					}
+				}
+			})
+		})
+	}
+}
+
+// RefreshUSBDrives re-enumerates connected removable storage devices.
+func (a *App) RefreshUSBDrives(notify bool) {
+	if a.usbMonitor == nil {
+		return
+	}
+	ds := a.usbMonitor.ListDrives()
+	if ds == nil {
+		ds = []usb.Drive{}
+	}
+	a.usbDrives.Set(ds)
+	if notify {
+		a.showNotice(LogInfo, fmt.Sprintf("已刷新移动设备（当前 %d 个）", len(ds)))
+	}
+}
+
+// PreviewUSBPopup opens a realistic demonstration of the floating USB assistant card.
+func (a *App) PreviewUSBPopup() {
+	a.dockMenu.Set("")
+	a.usbPopupPreview.Set(true)
+	a.usbPopupDrive.Set(usb.Drive{
+		MountPath:  `E:\`,
+		Label:      "示例 U 盘",
+		FileSystem: "exFAT",
+		TotalBytes: 32 << 30,
+		FreeBytes:  21 << 30,
+		UsedPct:    34.4,
+		DetectedAt: time.Now().Format("15:04:05"),
+	})
+	a.usbPopupOpen.Set(true)
+}
+
+// CloseUSBPopup dismisses the floating USB assistant card.
+func (a *App) CloseUSBPopup() {
+	a.usbPopupOpen.Set(false)
+	a.usbPopupPreview.Set(false)
+}
+
+// ScanUSBDrive switches to the antivirus page and launches a real scan of mountPath.
+func (a *App) ScanUSBDrive(mountPath string) {
+	a.avCustomPath.Set(mountPath)
+	a.activePage.Set(PageAntivirus)
+	a.StartAVScan(av.ScanCustom, mountPath)
+}
+
+// EjectUSBDrive safely unmounts/ejects the given removable drive off the UI thread.
+func (a *App) EjectUSBDrive(mountPath string) {
+	if a.usbMonitor == nil {
+		return
+	}
+	go func() {
+		err := a.usbMonitor.Eject(mountPath)
+		ds := a.usbMonitor.ListDrives()
+		if ds == nil {
+			ds = []usb.Drive{}
+		}
+		a.post(func() {
+			if err != nil {
+				a.showNotice(LogWarn, err.Error())
+				return
+			}
+			a.usbDrives.Set(ds)
+			if a.usbPopupOpen.Peek() && a.usbPopupDrive.Peek().MountPath == mountPath {
+				a.usbPopupOpen.Set(false)
+			}
+			a.appendLog("外设", LogOK, mountPath, "已安全弹出移动存储设备")
+			a.showNotice(LogOK, "已安全弹出 "+mountPath+"，现在可放心拔出")
+		})
+	}()
 }
 
 // EnrollAgent registers this client with the central console and begins live patrol reporting.
@@ -1939,6 +2067,9 @@ func (a *App) ShutdownRemote() {
 	}
 	if a.agentClient != nil {
 		a.agentClient.Stop()
+	}
+	if a.usbMonitor != nil {
+		a.usbMonitor.Stop()
 	}
 	a.remoteClient.Disconnect()
 	a.remoteHost.Stop()

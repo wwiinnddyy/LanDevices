@@ -16,16 +16,44 @@ type tabItem struct {
 	Icon  string
 }
 
+type submenuItem struct {
+	ID    string
+	Label string
+	Desc  string
+	Icon  string
+}
+
 var navItems = []tabItem{
 	{ID: PageOverview, Label: "安全体检", Icon: "shield-check"},
 	{ID: PageAntivirus, Label: "病毒查杀", Icon: "scan-search"},
 	{ID: PageCleaner, Label: "垃圾清理", Icon: "trash-2"},
-	{ID: PageFreeze, Label: "冰点还原", Icon: "snowflake"},
-	{ID: PageRemote, Label: "远程协助", Icon: "tv-minimal-play"},
 	{ID: PageDevice, Label: "性能看板", Icon: "activity"},
-	{ID: PagePolicies, Label: "防护", Icon: "sliders-horizontal"},
-	{ID: PageLogs, Label: "日志", Icon: "file-text"},
-	{ID: PageSettings, Label: "设置", Icon: "settings"},
+	{ID: "menu:tools", Label: "工具箱", Icon: "layout-grid"},
+	{ID: "menu:more", Label: "更多", Icon: "sliders-horizontal"},
+}
+
+var toolSubItems = []submenuItem{
+	{ID: PageFreeze, Label: "冰点还原", Desc: "重启自动恢复基准状态", Icon: "snowflake"},
+	{ID: PageRemote, Label: "远程协助", Desc: "点对点加密直连桌面", Icon: "tv-minimal-play"},
+	{ID: PageUSB, Label: "U盘助手", Desc: "接入弹窗与快速查杀", Icon: "usb"},
+}
+
+var moreSubItems = []submenuItem{
+	{ID: PagePolicies, Label: "防护", Desc: "本机防护与外设规则", Icon: "shield"},
+	{ID: PageLogs, Label: "日志", Desc: "操作与安全事件记录", Icon: "file-text"},
+	{ID: PageUpdates, Label: "软件与更新", Desc: "版本检查与组件更新", Icon: "package"},
+	{ID: PageSettings, Label: "设置", Desc: "外观、账号与集控服务", Icon: "settings"},
+}
+
+func pageMenuGroup(page string) string {
+	switch page {
+	case PageFreeze, PageRemote, PageUSB:
+		return "menu:tools"
+	case PagePolicies, PageLogs, PageUpdates, PageSettings:
+		return "menu:more"
+	default:
+		return ""
+	}
 }
 
 var (
@@ -72,6 +100,8 @@ func (a *App) View() {
 								a.freezePage()
 							case PageRemote:
 								a.remotePage()
+							case PageUSB:
+								a.usbPage()
 							case PageDevice:
 								a.devicePage()
 							case PagePolicies:
@@ -97,8 +127,14 @@ func (a *App) View() {
 		// Floating toast pill hovering above the bottom dock (never shifts page layout).
 		a.floatingToast()
 
-		// Floating bottom pill dock (navigation tabs).
+		// Floating submenu popover anchored above the bottom dock.
+		a.floatingDockSubmenu(pillLook)
+
+		// Floating bottom pill dock (compact primary tabs + secondary menus).
 		a.floatingBottomDock(pillLook)
+
+		// Security-suite-style floating USB popup anchored bottom-right above the dock.
+		a.floatingUSBPopup()
 	})
 }
 
@@ -182,14 +218,45 @@ func (a *App) floatingBottomDock(pillLook s.Attr) {
 		ui.Box().BaseStyle(rowBase, s.Gap(4), s.Padding(5)).Style(pillLook, noShrink).FocusGroup(ui.Horizontal).Label("主导航").Children(func() {
 			for _, it := range navItems {
 				id := it.ID
-				on := func() bool { return a.activePage.Get() == id }
+				isMenu := id == "menu:tools" || id == "menu:more"
+				on := func() bool {
+					if isMenu {
+						return pageMenuGroup(a.activePage.Get()) == id
+					}
+					return a.activePage.Get() == id
+				}
+				menuOpen := func() bool { return isMenu && a.dockMenu.Get() == id }
 				b := kit.Press(ui.ButtonBase().Label(it.Label).Checked(on).BaseStyle(rowBase, s.Justify(s.Center)).Style(
 					s.Radius(999),
-					s.TextColor(s.Palette.TextMuted),
+					s.TextColor(func() s.Color {
+						if menuOpen() && !on() {
+							return s.Palette.Text
+						}
+						return s.Palette.TextMuted
+					}),
+					s.Background(func() s.Color {
+						if menuOpen() && !on() {
+							return s.Palette.SurfaceHover
+						}
+						return s.RGBA(0, 0, 0, 0)
+					}),
 					s.Hover(s.TextColor(s.Palette.Text), s.Background(s.Palette.SurfaceHover.Alpha(0.75))),
 					s.Checked(s.TextColor(s.Palette.Accent)),
 				))
 				kit.OnClick(b, sound.Select, func() {
+					if isMenu {
+						if a.dockMenu.Peek() == id {
+							a.dockMenu.Set("")
+						} else {
+							if a.usbPopupPreview.Peek() {
+								a.usbPopupOpen.Set(false)
+								a.usbPopupPreview.Set(false)
+							}
+							a.dockMenu.Set(id)
+						}
+						return
+					}
+					a.dockMenu.Set("")
 					if a.activePage.Peek() != id {
 						a.activePage.Set(id)
 						if id == PageAntivirus {
@@ -200,7 +267,7 @@ func (a *App) floatingBottomDock(pillLook s.Attr) {
 					ui.Show(on, func() {
 						ui.Box().Style(cover, slide, s.Radius(999), s.Background(s.Palette.Accent.Alpha(0.14)))
 					})
-					ui.Box().BaseStyle(rowBase, s.Gap(5), s.Padding(8, 12)).Children(func() {
+					ui.Box().BaseStyle(rowBase, s.Gap(6), s.Padding(8, 14)).Children(func() {
 						ui.Icon(icon.Must(it.Icon)).Style(iconSm)
 						ui.Text(it.Label).Style(s.FontSize(kit.Rem(0.86)), s.FontWeight(func() s.Weight {
 							if on() {
@@ -211,6 +278,86 @@ func (a *App) floatingBottomDock(pillLook s.Attr) {
 					})
 				})
 			}
+		})
+	})
+}
+
+func (a *App) floatingDockSubmenu(pillLook s.Attr) {
+	ui.DynamicOn(func() string {
+		m := a.dockMenu.Get()
+		if m == "" {
+			return ""
+		}
+		return m + "|" + a.activePage.Get()
+	}, func(key string) {
+		if key == "" {
+			return
+		}
+		menu := a.dockMenu.Peek()
+		curPage := a.activePage.Peek()
+		items := toolSubItems
+		title := "实用工具"
+		offsetX := float32(115)
+		if menu == "menu:more" {
+			items = moreSubItems
+			title = "更多功能"
+			offsetX = float32(210)
+		}
+
+		// Full-window transparent click-away layer closes the submenu cleanly.
+		ui.ButtonBase().Label("关闭菜单").Style(
+			s.Position(s.Absolute),
+			s.Insets(0),
+			s.Background(s.RGBA(0, 0, 0, 0)),
+		).OnClick(func() { a.dockMenu.Set("") })
+
+		ui.Box().PassThrough(true).BaseStyle(rowBase, s.Justify(s.Center)).Style(
+			s.Position(s.Absolute),
+			s.Bottom(80),
+			s.Left(0),
+			s.Right(0),
+		).Children(func() {
+			card := ui.Column().BaseStyle(colBase, s.Gap(4), s.Padding(10)).Style(
+				pillLook,
+				s.X(offsetX),
+				s.Width(256),
+				s.Radius(kit.Radius(1.25)),
+				s.Exit(s.Y(8), s.Opacity(0)),
+			)
+			kit.Arrive(card, kit.From{Y: 10, Fade: 1}, 0).Children(func() {
+				kit.Muted(title).Style(bold, s.FontSize(kit.Rem(0.74)), s.Padding(2, 10, 4, 10))
+				for _, sub := range items {
+					sid := sub.ID
+					active := curPage == sid
+					rowBg := s.RGBA(0, 0, 0, 0)
+					tileInk := s.Palette.TextMuted
+					textInk := s.Palette.Text
+					if active {
+						rowBg = s.Palette.Accent.Alpha(0.12)
+						tileInk = s.Palette.Accent
+						textInk = s.Palette.Accent
+					}
+					row := ui.ButtonBase().Label(sub.Label).BaseStyle(rowBase, s.Gap(10), s.Padding(8, 10)).Style(
+						fillW,
+						s.Radius(kit.Radius(0.95)),
+						s.Background(rowBg),
+						s.Hover(s.Background(s.Palette.SurfaceHover.Alpha(0.85))),
+					)
+					kit.OnClick(row, sound.Select, func() {
+						a.dockMenu.Set("")
+						a.activePage.Set(sid)
+						if sid == PageUSB {
+							a.RefreshUSBDrives(false)
+						}
+					}).Children(func() {
+						iconTile(sub.Icon, tileInk)
+						ui.Column().BaseStyle(colBase, s.Gap(1)).Style(flexGrow).Children(func() {
+							ui.Text(sub.Label).Style(bold, s.FontSize(kit.Rem(0.88)), single, s.TextColor(textInk))
+							kit.Muted(sub.Desc).Style(s.FontSize(kit.Rem(0.72)), single)
+						})
+					})
+				}
+			})
 		})
 	})
 }

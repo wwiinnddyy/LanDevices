@@ -12,6 +12,7 @@ const (
 	PageCleaner   = "cleaner"
 	PageFreeze    = "freeze"
 	PageRemote    = "remote"
+	PageUSB       = "usb"
 	PageDevice    = "device"
 	PagePolicies  = "policies"
 	PageUpdates   = "updates"
