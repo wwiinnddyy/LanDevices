@@ -192,6 +192,9 @@ func (a *App) floatingBottomDock(pillLook s.Attr) {
 				kit.OnClick(b, sound.Select, func() {
 					if a.activePage.Peek() != id {
 						a.activePage.Set(id)
+						if id == PageAntivirus {
+							a.EnsureAVStatus()
+						}
 					}
 				}).Children(func() {
 					ui.Show(on, func() {

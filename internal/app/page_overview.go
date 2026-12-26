@@ -140,15 +140,28 @@ func (a *App) overviewSummaryCards() {
 		}))
 
 		arrive(kpiCard("scan-search", "病毒查杀", func() string {
-			if a.avPhase.Get() == "clean" {
+			switch a.avPhase.Get() {
+			case "scanning":
+				return "扫描中"
+			case "clean":
 				return "未发现威胁"
+			case "threat":
+				return "发现威胁"
+			default:
+				if st := a.avStatus.Get(); st.Available && !st.Enabled {
+					return "未启用"
+				}
+				return "待查杀"
 			}
-			return "待查杀"
 		}, func() string {
-			engineName, _ := avEngineMeta()
-			return engineName + " · 预览"
+			st := a.avStatus.Get()
+			if st.RealTime {
+				return st.EngineName + " · 实时防护"
+			}
+			return st.EngineName
 		}, s.Palette.Success).OnClick(func() {
 			a.activePage.Set(PageAntivirus)
+			a.EnsureAVStatus()
 		}))
 	})
 }

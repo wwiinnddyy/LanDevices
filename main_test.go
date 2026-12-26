@@ -10,9 +10,40 @@ import (
 	"github.com/egoist/mygo/ui"
 	"github.com/wwiinnddyy/LanDevices/internal/app"
 	"github.com/wwiinnddyy/LanDevices/internal/auth"
+	"github.com/wwiinnddyy/LanDevices/internal/av"
 	"github.com/wwiinnddyy/LanDevices/internal/cleaner"
 	"github.com/wwiinnddyy/LanDevices/internal/sysinfo"
 )
+
+type fakeAVEngine struct{}
+
+func (fakeAVEngine) Name() string { return "Microsoft Defender" }
+func (fakeAVEngine) Status(context.Context) av.Status {
+	return av.Status{
+		EngineName:       "Microsoft Defender",
+		Available:        true,
+		Enabled:          true,
+		RealTime:         true,
+		SignatureVersion: "1.421.120.0",
+		SignatureUpdated: "2026-12-26 10:00",
+		Detail:           "Microsoft Defender 已启用，实时防护运行中",
+	}
+}
+func (fakeAVEngine) Scan(_ context.Context, typ av.ScanType, target string) (av.ScanResult, error) {
+	return av.ScanResult{
+		Type:       typ,
+		Target:     target,
+		Clean:      true,
+		Output:     "扫描完成，未发现威胁",
+		DurationMs: 120,
+	}, nil
+}
+func (fakeAVEngine) UpdateSignatures(context.Context) (string, error) {
+	return "特征库已最新", nil
+}
+func (fakeAVEngine) ListThreats(context.Context) ([]av.Threat, error) {
+	return nil, nil
+}
 
 type testCleanerProvider struct {
 	roots []string
@@ -106,6 +137,7 @@ func TestLanDevicesClientFlows(t *testing.T) {
 	var minCalls, maxCalls, closeCalls int
 	console := app.NewWithOptions(app.Options{
 		Cleaner:     cleaner.NewWithProvider(testCleanerProvider{roots: []string{tmp}}),
+		AV:          fakeAVEngine{},
 		Auth:        auth.NewLogtoStub(),
 		CollectInfo: func() sysinfo.Info { return fakeInfo },
 		Window: app.WindowActions{
@@ -146,21 +178,15 @@ func TestLanDevicesClientFlows(t *testing.T) {
 	tt.Advance(2 * time.Second)
 	assertClean(t, tt, "overview")
 
-	// Antivirus UI preview page.
+	// Antivirus page backed by injected Defender adapter.
 	if err := tt.Click("病毒查杀"); err != nil {
 		t.Fatalf("nav antivirus: %v", err)
 	}
-	tt.Frame()
-	if !tt.HasText("界面预览 · 待接后端") {
-		t.Fatalf("antivirus preview missing badge; texts=%q", tt.Texts())
-	}
+	waitForText(t, tt, "实时防护运行中")
 	if err := tt.Click("快速扫描"); err != nil {
-		t.Fatalf("click av preview scan: %v", err)
+		t.Fatalf("click av scan: %v", err)
 	}
-	tt.Advance(2 * time.Second)
-	if !tt.HasText("扫描完成，未发现威胁") {
-		t.Errorf("expected av preview scan completion; texts=%q", tt.Texts())
-	}
+	waitForText(t, tt, "本轮扫描未发现威胁")
 	assertClean(t, tt, "antivirus")
 
 	// Freeze / Restore UI preview page.

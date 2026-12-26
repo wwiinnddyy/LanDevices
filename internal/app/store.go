@@ -12,6 +12,7 @@ import (
 	"github.com/egoist/mygo"
 	"github.com/egoist/mygo/ui"
 	"github.com/wwiinnddyy/LanDevices/internal/auth"
+	"github.com/wwiinnddyy/LanDevices/internal/av"
 	"github.com/wwiinnddyy/LanDevices/internal/cleaner"
 	"github.com/wwiinnddyy/LanDevices/internal/remote"
 	"github.com/wwiinnddyy/LanDevices/internal/sysinfo"
@@ -27,6 +28,7 @@ type WindowActions struct {
 // Options lets tests inject custom backends or host info collectors.
 type Options struct {
 	Cleaner     cleaner.Cleaner
+	AV          av.Engine
 	Auth        auth.Provider
 	CollectInfo func() sysinfo.Info
 	Window      WindowActions
@@ -36,6 +38,7 @@ type Options struct {
 type App struct {
 	ctx          *ui.Context
 	cleaner      cleaner.Cleaner
+	avEngine     av.Engine
 	remoteHost   *remote.Host
 	remoteClient *remote.Client
 	authProvider auth.Provider
@@ -65,14 +68,21 @@ type App struct {
 	cleanLastSkip    *ui.Signal[int]
 	cancelCleanOp    context.CancelFunc
 
-	// Antivirus UI preview state (no backend wired yet)
-	avPhase    *ui.Signal[string] // "idle", "scanning", "clean"
-	avProgress *ui.Signal[float64]
-	avStage    *ui.Signal[string]
-	avLastScan *ui.Signal[string]
-	avScanned  *ui.Signal[int]
-	avTab      *ui.Signal[string]
-	cancelAV   func()
+	// Antivirus backend state (Windows Defender / Linux Zig zav)
+	avPhase      *ui.Signal[string] // "idle", "scanning", "clean", "threat", "error"
+	avProgress   *ui.Signal[float64]
+	avStage      *ui.Signal[string]
+	avLastScan   *ui.Signal[string]
+	avLastOutput *ui.Signal[string]
+	avLastDurMs  *ui.Signal[int64]
+	avTab        *ui.Signal[string]
+	avCustomPath *ui.Signal[string]
+	avStatus     *ui.Signal[av.Status]
+	avThreats    *ui.Signal[[]av.Threat]
+	avRefreshing *ui.Signal[bool]
+	avUpdating   *ui.Signal[bool]
+	avLoadedOnce bool
+	cancelAV     context.CancelFunc
 
 	// Freeze / Restore UI preview state (no backend wired yet)
 	freezeMode        *ui.Signal[string] // "thawed", "frozen", "once"
@@ -174,6 +184,10 @@ func NewWithOptions(opts Options) *App {
 	if cl == nil {
 		cl = cleaner.New()
 	}
+	avEng := opts.AV
+	if avEng == nil {
+		avEng = av.New()
+	}
 	ap := opts.Auth
 	if ap == nil {
 		ap = auth.NewLogtoStub()
@@ -188,6 +202,7 @@ func NewWithOptions(opts Options) *App {
 
 	a := &App{
 		cleaner:        cl,
+		avEngine:       avEng,
 		remoteHost:     remote.NewHost(),
 		remoteClient:   remote.NewClient(),
 		authProvider:   ap,
@@ -208,8 +223,14 @@ func NewWithOptions(opts Options) *App {
 		avProgress:        ui.NewSignal(0.0),
 		avStage:           ui.NewSignal(""),
 		avLastScan:        ui.NewSignal(""),
-		avScanned:         ui.NewSignal(0),
+		avLastOutput:      ui.NewSignal(""),
+		avLastDurMs:       ui.NewSignal(int64(0)),
 		avTab:             ui.NewSignal("扫描记录"),
+		avCustomPath:      ui.NewSignal(""),
+		avStatus:          ui.NewSignal(av.Status{EngineName: avEng.Name(), Detail: "点击「刷新状态」读取本地引擎状态"}),
+		avThreats:         ui.NewSignalFunc([]av.Threat{}, slices.Equal),
+		avRefreshing:      ui.NewSignal(false),
+		avUpdating:        ui.NewSignal(false),
 		freezeMode:        ui.NewSignal("thawed"),
 		freezeSysEnabled:  ui.NewSignal(true),
 		freezeDataEnabled: ui.NewSignal(false),
@@ -974,58 +995,148 @@ func (a *App) InstallAllUpdates() {
 	}
 }
 
-func (a *App) StartAVPreviewScan(mode string) {
-	if a.avPhase.Peek() == "scanning" {
-		if a.cancelAV != nil {
-			a.cancelAV()
-			a.cancelAV = nil
-		}
-		a.avPhase.Set("idle")
-		a.avStage.Set("")
-		a.showNotice(LogInfo, "已停止查杀演示")
+// EnsureAVStatus triggers a one-time non-blocking engine status check.
+func (a *App) EnsureAVStatus() {
+	if a.avLoadedOnce {
 		return
 	}
+	a.avLoadedOnce = true
+	a.RefreshAVStatus(false)
+}
+
+// RefreshAVStatus queries real local antivirus engine state and threat history off the UI thread.
+func (a *App) RefreshAVStatus(notify bool) {
+	if a.avRefreshing.Peek() {
+		return
+	}
+	a.avRefreshing.Set(true)
+	go func() {
+		ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+		defer cancel()
+		st := a.avEngine.Status(ctx)
+		var threats []av.Threat
+		if st.Enabled {
+			threats, _ = a.avEngine.ListThreats(ctx)
+		}
+		if threats == nil {
+			threats = []av.Threat{}
+		}
+		a.post(func() {
+			a.avRefreshing.Set(false)
+			a.avStatus.Set(st)
+			a.avThreats.Set(threats)
+			if st.LastQuickScan != "" && a.avLastScan.Peek() == "" {
+				a.avLastScan.Set(st.LastQuickScan)
+			}
+			if notify {
+				if st.Enabled {
+					a.showNotice(LogOK, st.EngineName+" 状态已刷新")
+				} else {
+					a.showNotice(LogWarn, st.Detail)
+				}
+			}
+		})
+	}()
+}
+
+// StartAVScan executes a real platform antivirus scan (or cancels the running scan).
+func (a *App) StartAVScan(typ av.ScanType, targetPath string) {
+	if a.avPhase.Peek() == "scanning" {
+		a.StopAVScan()
+		return
+	}
+	label := "快速扫描"
+	switch typ {
+	case av.ScanFull:
+		label = "全盘扫描"
+	case av.ScanCustom:
+		label = "自定义路径扫描"
+		if strings.TrimSpace(targetPath) == "" {
+			a.showNotice(LogWarn, "请输入要扫描的文件或目录路径")
+			return
+		}
+	}
+
+	ctx, cancel := context.WithCancel(context.Background())
+	a.cancelAV = cancel
 	a.avTab.Set("扫描记录")
 	a.avPhase.Set("scanning")
-	a.avProgress.Set(0.1)
-	stages := []string{
-		"正在模拟校验系统启动项…",
-		"正在模拟扫描临时与下载目录…",
-		"正在模拟比对特征规则库…",
-		"正在模拟汇总查杀结果…",
-	}
-	a.avStage.Set(mode + "：" + stages[0])
-	idx := 1
-	var step func()
-	step = func() {
-		if a.avPhase.Peek() != "scanning" {
-			return
+	a.avStage.Set("正在调用 " + a.avEngine.Name() + " 执行" + label + "…")
+	a.avLastOutput.Set("")
+
+	go func() {
+		res, err := a.avEngine.Scan(ctx, typ, targetPath)
+		var threats []av.Threat
+		if err == nil && !res.Clean {
+			threats, _ = a.avEngine.ListThreats(context.Background())
 		}
-		if idx >= len(stages) {
-			a.avPhase.Set("clean")
-			a.avProgress.Set(1)
-			a.avScanned.Set(1280)
-			if mode == "全盘扫描" {
-				a.avScanned.Set(24680)
-			}
-			a.avLastScan.Set(time.Now().Format("15:04"))
+		a.post(func() {
 			a.cancelAV = nil
-			a.showNotice(LogOK, mode+"演示完成：未发现威胁（未连接真实引擎）")
-			return
-		}
-		a.avStage.Set(mode + "：" + stages[idx])
-		a.avProgress.Set(float64(idx+1) / float64(len(stages)+1))
-		idx++
-		if a.ctx != nil {
-			a.cancelAV = a.ctx.After(220*time.Millisecond, step)
-		}
+			if ctx.Err() != nil {
+				a.avPhase.Set("idle")
+				a.avStage.Set("")
+				a.showNotice(LogInfo, "已取消本次查杀")
+				return
+			}
+			a.avLastDurMs.Set(res.DurationMs)
+			if err != nil {
+				a.avPhase.Set("error")
+				a.avLastOutput.Set(err.Error())
+				a.appendLog("杀毒", LogWarn, a.hostInfo.Peek().Hostname, label+"未完成："+err.Error())
+				a.showNotice(LogWarn, err.Error())
+				return
+			}
+			a.avLastScan.Set(time.Now().Format("2006-01-02 15:04"))
+			a.avLastOutput.Set(res.Output)
+			if res.Clean {
+				a.avPhase.Set("clean")
+				msg := label + "完成，未发现威胁"
+				a.appendLog("杀毒", LogOK, a.hostInfo.Peek().Hostname, msg)
+				a.showNotice(LogOK, msg)
+			} else {
+				a.avPhase.Set("threat")
+				if threats != nil {
+					a.avThreats.Set(threats)
+				}
+				msg := label + "发现潜在威胁，请及时在「威胁记录」中查看"
+				a.appendLog("杀毒", LogErr, a.hostInfo.Peek().Hostname, msg)
+				a.showNotice(LogErr, msg)
+			}
+		})
+	}()
+}
+
+// StopAVScan cancels the running antivirus scan subprocess.
+func (a *App) StopAVScan() {
+	if a.cancelAV != nil {
+		a.cancelAV()
+		a.cancelAV = nil
 	}
-	if a.ctx != nil {
-		a.cancelAV = a.ctx.After(220*time.Millisecond, step)
-	} else {
-		idx = len(stages)
-		step()
+}
+
+// UpdateAVSignatures triggers a real virus definition update on the platform engine.
+func (a *App) UpdateAVSignatures() {
+	if a.avUpdating.Peek() {
+		return
 	}
+	a.avUpdating.Set(true)
+	a.showNotice(LogInfo, "正在检查并更新病毒特征库…")
+	go func() {
+		ctx, cancel := context.WithTimeout(context.Background(), 2*time.Minute)
+		defer cancel()
+		msg, err := a.avEngine.UpdateSignatures(ctx)
+		a.post(func() {
+			a.avUpdating.Set(false)
+			if err != nil {
+				a.appendLog("杀毒", LogWarn, a.hostInfo.Peek().Hostname, "特征库更新失败："+err.Error())
+				a.showNotice(LogWarn, err.Error())
+				return
+			}
+			a.appendLog("杀毒", LogOK, a.hostInfo.Peek().Hostname, "病毒特征库更新完成")
+			a.showNotice(LogOK, msg)
+			a.RefreshAVStatus(false)
+		})
+	}()
 }
 
 func (a *App) SetFreezeMode(mode string) {

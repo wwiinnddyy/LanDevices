@@ -6,14 +6,14 @@
 
 - `internal/cleaner/`：分平台垃圾清理后端（`cleaner_windows.go`、`cleaner_darwin.go`、`cleaner_linux.go`、`cleaner_other.go`）
 - `internal/sysinfo/`：分平台本机硬件与存储空间采集后端
+- `internal/av/`：分平台杀毒后端：
+  - Windows：已接入原生 **Microsoft Defender**（`MpCmdRun.exe` 快速/全盘/自定义扫描、特征库更新，以及只读 `Get-MpComputerStatus` / `Get-MpThreatDetection` 状态与威胁历史查询）
+  - Linux：预留 Zig **`zav`**（`zig-utils/zig-anti-virus`）适配器（不引入 Rust）
 - `internal/remote/`：单程序**内置**纯 Go 远程控制引擎（无外置软件、无 Rust、无 GPL）：基于 `quic-go`（QUIC + TLS 1.3 + 自签 Ed25519 证书与 SHA-256 指纹校验），默认直连端口 `52888`（无中转）；Windows 原生 GDI 抓屏 + `SendInput` 键鼠注入（零 CGO），Linux/其他平台预留独立实现；客户端内置 MyGo 原生画面视口与键鼠转发
 - `internal/auth/`：**Logto** OIDC 账户接口与配置校验层（`ValidateConfig` 推导 `/oidc/*` 端点并校验回环回调地址），待填入 Logto 域名与 App ID 后接入浏览器 PKCE 登录流程
 
 ## 规划中的平台独立后端（当前仅完成界面预览）
 
-- **病毒查杀**（`page_antivirus.go`）：
-  - Windows：计划接入系统原生 **Microsoft Defender**
-  - Linux：计划内置 Zig 编写的 **`zav`**（`zig-utils/zig-anti-virus`），不引入 Rust
 - **冰点还原**（`page_freeze.go`）：
   - 当前仅做界面与状态预览，待后续从私有仓库移植 Windows（UWF / 差分还原）与 Linux（`overlayfs` / 快照回滚）各自独立实现
 
