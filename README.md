@@ -10,7 +10,7 @@
   - **内置 ZAV**（默认，`windows/amd64` 与 `linux/amd64` 均已进程内嵌入 `zig-utils/zig-anti-virus` **`v0.5.5` MIT**：Windows 零 CGO `LazyDLL` 加载 gzip 内嵌 `zav.dll`（965 KB），Linux 零 CGO `purego` 加载 `libzav.so`（903 KB），配套内置 `landevices.zavdb.gz`（5.5 KB，含 EICAR 及官方 MIT Webshell/挖矿/后门/窃密规则）；支持热重载外部 `main.zavdb`，不含 Rust）
   - Windows 可选 **Microsoft Defender**：`MpCmdRun.exe` 快速/全盘/自定义扫描、特征库更新，以及只读 `Get-MpComputerStatus` / `Get-MpThreatDetection` 查询
 - `internal/remote/`：单程序**内置**纯 Go 远程控制引擎（无外置软件、无 Rust、无 GPL）：基于 `quic-go`（QUIC + TLS 1.3 + 自签 Ed25519 证书与 SHA-256 指纹校验），默认直连端口 `52888`（无中转）；Windows 原生 GDI 抓屏 + `SendInput` 键鼠注入（零 CGO），Linux/其他平台预留独立实现；客户端内置 MyGo 原生画面视口与键鼠转发
-- `internal/auth/`：**Logto** OIDC 账户接口与配置校验层（`ValidateConfig` 推导 `/oidc/*` 端点并校验回环回调地址），待填入 Logto 域名与 App ID 后接入浏览器 PKCE 登录流程
+- `internal/auth/`：**Logto** 纯 Go OIDC + PKCE（S256）桌面认证客户端（已对接 `https://auth.lincube.top` 公开 Native App，支持 JWKS **`ES384`** / `ES256` / `ES512` `id_token` 验签、`127.0.0.1:18492/callback` 本机回环回调、`/oidc/me` 资料拉取、Refresh Token 轮换与本地会话持久化 `0600`）
 
 ## 规划中的平台独立后端（当前仅完成界面预览）
 

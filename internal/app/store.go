@@ -113,13 +113,15 @@ type App struct {
 	rcStats        *ui.Signal[remote.ClientStats]
 	rcErrorMsg     *ui.Signal[string]
 
-	// Logto account configuration & state layer (OIDC PKCE wired later)
+	// Logto account state (real OIDC + PKCE S256 with ES384 verification)
 	authState      *ui.Signal[string]
+	authUser       *ui.Signal[auth.User]
 	logtoEndpoint  *ui.Signal[string]
 	logtoAppID     *ui.Signal[string]
 	logtoRedirect  *ui.Signal[string]
 	logtoDiscovery *ui.Signal[string]
 	logtoStatusMsg *ui.Signal[string]
+	cancelAuth     context.CancelFunc
 
 	// Dialog & refresh indicators
 	clearLogsConfirm *ui.Signal[bool]
@@ -191,7 +193,7 @@ func NewWithOptions(opts Options) *App {
 	}
 	ap := opts.Auth
 	if ap == nil {
-		ap = auth.NewLogtoStub()
+		ap = auth.NewLogtoClient(auth.LogtoOptions{})
 	}
 	collect := opts.CollectInfo
 	if collect == nil {
@@ -200,6 +202,10 @@ func NewWithOptions(opts Options) *App {
 	info := collect()
 	initPwd, _ := remote.GeneratePassword()
 	authCfg := ap.Config()
+	initUser := auth.User{}
+	if sess, ok := ap.CurrentSession(); ok {
+		initUser = sess.User
+	}
 
 	a := &App{
 		cleaner:        cl,
@@ -258,6 +264,7 @@ func NewWithOptions(opts Options) *App {
 		rcStats:        ui.NewSignal(remote.ClientStats{}),
 		rcErrorMsg:     ui.NewSignal(""),
 		authState:         ui.NewSignal(string(ap.State())),
+		authUser:          ui.NewSignal(initUser),
 		logtoEndpoint:     ui.NewSignal(authCfg.Endpoint),
 		logtoAppID:        ui.NewSignal(authCfg.AppID),
 		logtoRedirect:     ui.NewSignal(authCfg.RedirectURI),
@@ -1402,7 +1409,7 @@ func (a *App) ShutdownRemote() {
 	a.remoteHost.Stop()
 }
 
-// ApplyLogtoConfig validates and stores Logto OIDC settings inside the account provider interface.
+// ApplyLogtoConfig validates and stores Logto OIDC settings.
 func (a *App) ApplyLogtoConfig() {
 	v, err := a.authProvider.Configure(auth.Config{
 		Endpoint:    a.logtoEndpoint.Peek(),
@@ -1410,6 +1417,11 @@ func (a *App) ApplyLogtoConfig() {
 		RedirectURI: a.logtoRedirect.Peek(),
 	})
 	a.authState.Set(string(a.authProvider.State()))
+	if sess, ok := a.authProvider.CurrentSession(); ok {
+		a.authUser.Set(sess.User)
+	} else {
+		a.authUser.Set(auth.User{})
+	}
 	if err != nil {
 		a.logtoDiscovery.Set("")
 		a.logtoStatusMsg.Set(err.Error())
@@ -1420,28 +1432,104 @@ func (a *App) ApplyLogtoConfig() {
 	a.logtoRedirect.Set(v.RedirectURI)
 	a.logtoDiscovery.Set(v.DiscoveryURL)
 	a.logtoStatusMsg.Set("Discovery：" + v.DiscoveryURL)
-	a.appendLog("账户", LogOK, a.hostInfo.Peek().Hostname, "已校验并保存 Logto OIDC 配置（待接登录回调）")
-	a.showNotice(LogOK, "Logto 配置校验通过，已就绪待接 OIDC 登录")
+	a.appendLog("账户", LogOK, a.hostInfo.Peek().Hostname, "已校验并保存 Logto OIDC 配置")
+	a.showNotice(LogOK, "Logto 配置校验通过")
 }
 
-// SignInLogto invokes the account provider; reports honest pending state until real PKCE is wired.
+// SignInLogto launches the real browser OIDC + PKCE (S256) login flow (or cancels if pending).
 func (a *App) SignInLogto() {
-	_, err := a.authProvider.SignIn(context.Background())
-	if err != nil {
-		a.logtoStatusMsg.Set(err.Error())
-		a.showNotice(LogInfo, err.Error())
+	if a.cancelAuth != nil {
+		a.cancelAuth()
+		a.cancelAuth = nil
+		a.authState.Set(string(auth.StateSignedOut))
+		a.logtoStatusMsg.Set("已取消登录")
+		a.showNotice(LogInfo, "已取消 Logto 登录")
 		return
 	}
-	a.authState.Set(string(a.authProvider.State()))
+	if _, err := a.authProvider.Configure(auth.Config{
+		Endpoint:    a.logtoEndpoint.Peek(),
+		AppID:       a.logtoAppID.Peek(),
+		RedirectURI: a.logtoRedirect.Peek(),
+	}); err != nil {
+		a.authState.Set(string(a.authProvider.State()))
+		a.logtoStatusMsg.Set(err.Error())
+		a.showNotice(LogWarn, err.Error())
+		return
+	}
+
+	ctx, cancel := context.WithCancel(context.Background())
+	a.cancelAuth = cancel
+	a.authState.Set(string(auth.StateSigningIn))
+	a.logtoStatusMsg.Set("已在浏览器打开 Logto 登录页，完成后会自动返回…")
+	a.showNotice(LogInfo, "请在系统浏览器中完成 Logto 登录")
+
+	go func() {
+		sess, err := a.authProvider.SignIn(ctx)
+		a.post(func() {
+			a.cancelAuth = nil
+			a.authState.Set(string(a.authProvider.State()))
+			if err != nil {
+				if err == context.Canceled {
+					a.logtoStatusMsg.Set("已取消登录")
+					return
+				}
+				a.logtoStatusMsg.Set(err.Error())
+				a.appendLog("账户", LogWarn, a.hostInfo.Peek().Hostname, "Logto 登录失败："+err.Error())
+				a.showNotice(LogWarn, err.Error())
+				return
+			}
+			a.authUser.Set(sess.User)
+			label := sess.User.Name
+			if label == "" {
+				label = sess.User.Username
+			}
+			if label == "" {
+				label = sess.User.Email
+			}
+			if label == "" {
+				label = sess.User.ID
+			}
+			a.logtoStatusMsg.Set("")
+			a.appendLog("账户", LogOK, a.hostInfo.Peek().Hostname, "已登录 Logto 账户："+label)
+			a.showNotice(LogOK, "欢迎回来，"+label)
+		})
+	}()
 }
 
-// SignOutLogto resets the account session state cleanly.
+// RefreshLogtoSession rotates the refresh token and reloads /oidc/me profile claims.
+func (a *App) RefreshLogtoSession() {
+	a.logtoStatusMsg.Set("正在刷新 Logto 账户资料…")
+	go func() {
+		ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
+		defer cancel()
+		sess, err := a.authProvider.Refresh(ctx)
+		a.post(func() {
+			if err != nil {
+				a.logtoStatusMsg.Set("刷新失败：" + err.Error())
+				a.showNotice(LogWarn, "刷新会话失败："+err.Error())
+				return
+			}
+			a.authUser.Set(sess.User)
+			a.authState.Set(string(auth.StateSignedIn))
+			a.logtoStatusMsg.Set("")
+			a.showNotice(LogOK, "已刷新 Logto 账户资料")
+		})
+	}()
+}
+
+// SignOutLogto clears the local session and persisted refresh token cleanly.
 func (a *App) SignOutLogto() {
+	if a.cancelAuth != nil {
+		a.cancelAuth()
+		a.cancelAuth = nil
+	}
 	if err := a.authProvider.SignOut(context.Background()); err != nil {
 		a.showNotice(LogErr, err.Error())
 		return
 	}
+	a.authUser.Set(auth.User{})
 	a.authState.Set(string(a.authProvider.State()))
 	a.logtoStatusMsg.Set("")
-	a.showNotice(LogInfo, "已退出 Logto 账户状态")
+	a.appendLog("账户", LogInfo, a.hostInfo.Peek().Hostname, "已退出 Logto 账户")
+	a.showNotice(LogInfo, "已退出 Logto 账户")
 }

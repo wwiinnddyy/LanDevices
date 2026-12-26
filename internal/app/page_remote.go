@@ -259,9 +259,19 @@ func (a *App) remoteInfoPanel() {
 			authText := "未配置（本地独立直连模式）"
 			switch auth.State(a.authState.Get()) {
 			case auth.StateSignedOut:
-				authText = "已填配置 · 待接 OIDC 登录回调"
+				authText = "已接入 auth.lincube.top（未登录）"
+			case auth.StateSigningIn:
+				authText = "正在等待浏览器登录…"
 			case auth.StateSignedIn:
-				authText = "已登录"
+				u := a.authUser.Get()
+				name := u.Name
+				if name == "" {
+					name = u.Username
+				}
+				if name == "" {
+					name = u.Email
+				}
+				authText = "已登录：" + name
 			}
 			return []display.KeyValuePair{
 				{ID: "engine", Key: "远控架构", Value: "单程序内置纯 Go 引擎（无需安装第三方远控）"},

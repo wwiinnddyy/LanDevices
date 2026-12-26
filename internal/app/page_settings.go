@@ -50,50 +50,114 @@ func (a *App) settingsPage() {
 		})
 
 		floatCard().Style(fillW).Children(func() {
-			kit.CardHead("user-round-key", "Logto 账户（OIDC 接口已预留）", func() {
+			kit.CardHead("user-round-key", "Logto 账户", func() {
 				ui.DynamicOn(a.authState.Get, func(st string) {
 					switch auth.State(st) {
-					case auth.StateSignedOut:
-						kit.Chip("配置已就绪 · 待接回调", s.Palette.Accent)
 					case auth.StateSignedIn:
 						kit.Chip("已登录", s.Palette.Success)
+					case auth.StateSigningIn:
+						kit.Chip("等待浏览器登录…", s.Palette.Accent)
+					case auth.StateSignedOut:
+						kit.Chip("已就绪 · 未登录", s.Palette.Accent)
+					case auth.StateError:
+						kit.Chip("登录异常", s.Palette.Warning)
 					default:
 						kit.Chip("未配置", s.Palette.TextMuted)
 					}
 				})
 			})
 			ui.Column().BaseStyle(colBase, s.Gap(14), s.Padding(16)).Style(fillW).Children(func() {
-				ui.Box().BaseStyle(rowBase, s.Gap(12)).Style(fillW).Children(func() {
-					ui.Column().BaseStyle(colBase, s.Gap(2)).Style(s.Width(200), noShrink).Children(func() {
-						ui.Text("Logto 域名").Style(bold, s.FontSize(kit.Rem(0.92)))
-						kit.Muted("HTTPS 地址（本机调试支持 localhost）").Style(s.FontSize(kit.Rem(0.78)))
-					})
-					ui.TextInput(a.logtoEndpoint).Placeholder("https://auth.example.com").Label("Logto 域名").Style(flexGrow)
-				})
+				ui.DynamicOn(func() string {
+					u := a.authUser.Get()
+					return a.authState.Get() + "|" + u.ID + "|" + u.Name + "|" + u.Email
+				}, func(_ string) {
+					st := a.authState.Peek()
+					if auth.State(st) == auth.StateSignedIn {
+						u := a.authUser.Peek()
+						displayName := u.Name
+						if displayName == "" {
+							displayName = u.Username
+						}
+						if displayName == "" {
+							displayName = u.Email
+						}
+						if displayName == "" {
+							displayName = u.ID
+						}
+						initial := "?"
+						for _, r := range displayName {
+							initial = string(r)
+							break
+						}
+						ui.Box().BaseStyle(rowBase, s.Gap(14), s.Padding(12, 14)).Style(
+							fillW,
+							s.Radius(kit.Radius(1.0)),
+							s.Background(s.Palette.Surface.Alpha(0.75)),
+							s.BorderWidth(1),
+							s.BorderColor(s.Palette.Border),
+						).Children(func() {
+							ui.Box().BaseStyle(rowBase, s.Justify(s.Center), s.Size(42, 42), noShrink).Style(
+								s.Radius(999),
+								s.Background(s.Palette.Accent.Alpha(0.16)),
+								s.TextColor(s.Palette.Accent),
+							).Children(func() {
+								ui.Text(initial).Style(bold, s.FontSize(kit.Rem(1.1)))
+							})
+							ui.Column().BaseStyle(colBase, s.Gap(2)).Style(flexGrow).Children(func() {
+								ui.Text(displayName).Style(bold, s.FontSize(kit.Rem(0.96)))
+								sub := u.Email
+								if sub == "" {
+									sub = "ID: " + u.ID
+								} else if u.Username != "" && u.Username != displayName {
+									sub = u.Username + " · " + u.Email
+								}
+								kit.Muted(sub).Style(s.FontSize(kit.Rem(0.8)))
+							})
+							button.Outline("刷新资料", a.RefreshLogtoSession)
+							button.Ghost("退出登录", a.SignOutLogto)
+						})
+						return
+					}
 
-				ui.Box().BaseStyle(rowBase, s.Gap(12)).Style(fillW).Children(func() {
-					ui.Column().BaseStyle(colBase, s.Gap(2)).Style(s.Width(200), noShrink).Children(func() {
-						ui.Text("App ID").Style(bold, s.FontSize(kit.Rem(0.92)))
-						kit.Muted("Logto Native App 客户端标识").Style(s.FontSize(kit.Rem(0.78)))
-					})
-					ui.TextInput(a.logtoAppID).Placeholder("填入 Logto Native App ID").Label("Logto App ID").Style(flexGrow)
-				})
+					ui.Column().BaseStyle(colBase, s.Gap(14)).Style(fillW).Children(func() {
+						ui.Box().BaseStyle(rowBase, s.Gap(12)).Style(fillW).Children(func() {
+							ui.Column().BaseStyle(colBase, s.Gap(2)).Style(s.Width(200), noShrink).Children(func() {
+								ui.Text("Logto 域名").Style(bold, s.FontSize(kit.Rem(0.92)))
+								kit.Muted("公开 OIDC 服务地址（ES384）").Style(s.FontSize(kit.Rem(0.78)))
+							})
+							ui.TextInput(a.logtoEndpoint).Placeholder(auth.DefaultEndpoint).Label("Logto 域名").Style(flexGrow)
+						})
 
-				ui.Box().BaseStyle(rowBase, s.Gap(12)).Style(fillW).Children(func() {
-					ui.Column().BaseStyle(colBase, s.Gap(2)).Style(s.Width(200), noShrink).Children(func() {
-						ui.Text("回调地址").Style(bold, s.FontSize(kit.Rem(0.92)))
-						kit.Muted("桌面端 PKCE 回环或自定义协议").Style(s.FontSize(kit.Rem(0.78)))
+						ui.Box().BaseStyle(rowBase, s.Gap(12)).Style(fillW).Children(func() {
+							ui.Column().BaseStyle(colBase, s.Gap(2)).Style(s.Width(200), noShrink).Children(func() {
+								ui.Text("App ID").Style(bold, s.FontSize(kit.Rem(0.92)))
+								kit.Muted("Native App · PKCE S256 无密钥").Style(s.FontSize(kit.Rem(0.78)))
+							})
+							ui.TextInput(a.logtoAppID).Placeholder(auth.DefaultAppID).Label("Logto App ID").Style(flexGrow)
+						})
+
+						ui.Box().BaseStyle(rowBase, s.Gap(12)).Style(fillW).Children(func() {
+							ui.Column().BaseStyle(colBase, s.Gap(2)).Style(s.Width(200), noShrink).Children(func() {
+								ui.Text("回调地址").Style(bold, s.FontSize(kit.Rem(0.92)))
+								kit.Muted("本机回环回调端口").Style(s.FontSize(kit.Rem(0.78)))
+							})
+							ui.TextInput(a.logtoRedirect).Placeholder(auth.DefaultRedirectURI).Label("Logto 回调地址").Style(flexGrow)
+						})
+
+						ui.Box().BaseStyle(rowBase, s.Gap(10), s.Justify(s.End)).Style(fillW).Children(func() {
+							button.Outline("校验配置", a.ApplyLogtoConfig)
+							button.Solid(func() string {
+								if auth.State(a.authState.Get()) == auth.StateSigningIn {
+									return "取消登录"
+								}
+								return "使用 Logto 登录"
+							}, a.SignInLogto)
+						})
 					})
-					ui.TextInput(a.logtoRedirect).Placeholder(auth.DefaultRedirectURI).Label("Logto 回调地址").Style(flexGrow)
 				})
 
 				ui.Show(func() bool { return a.logtoStatusMsg.Get() != "" }, func() {
 					kit.Muted(a.logtoStatusMsg.Get).Style(s.FontSize(kit.Rem(0.78)))
-				})
-
-				ui.Box().BaseStyle(rowBase, s.Gap(10), s.Justify(s.End)).Style(fillW).Children(func() {
-					button.Outline("校验配置", a.ApplyLogtoConfig)
-					button.Solid("登录 Logto", a.SignInLogto)
 				})
 			})
 		})

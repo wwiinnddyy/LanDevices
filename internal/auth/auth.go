@@ -9,8 +9,14 @@ import (
 )
 
 const (
-	// DefaultRedirectURI is the loopback callback reserved for native desktop Logto PKCE login.
+	// DefaultEndpoint is the configured public Logto tenant endpoint for LanDevices.
+	DefaultEndpoint = "https://auth.lincube.top"
+	// DefaultAppID is the public Native App client ID (no client secret; uses PKCE S256).
+	DefaultAppID = "6534jktc12qwmxc4lzr8l"
+	// DefaultRedirectURI is the loopback callback registered for native desktop Logto PKCE login.
 	DefaultRedirectURI = "http://127.0.0.1:18492/callback"
+	// DefaultPostLogoutURI is the registered post sign-out redirect URI.
+	DefaultPostLogoutURI = "http://127.0.0.1:18492/logout"
 )
 
 // DefaultScopes lists the OIDC scopes requested from Logto for LanDevices desktop sessions.
