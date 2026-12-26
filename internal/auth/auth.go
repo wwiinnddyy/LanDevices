@@ -37,7 +37,7 @@ var (
 	// ErrNotConfigured is returned when Logto endpoint or app ID has not been supplied yet.
 	ErrNotConfigured = errors.New("尚未配置认证服务地址或应用标识")
 	// ErrOIDCPending is returned by the stub adapter until the real PKCE browser flow is wired.
-	ErrOIDCPending = errors.New("账户配置已就绪，待接入登录回调")
+	ErrOIDCPending = errors.New("账号配置已就绪，待接入登录回调")
 	// ErrNotSignedIn is returned when a session token is requested while signed out.
 	ErrNotSignedIn = errors.New("当前尚未登录")
 )

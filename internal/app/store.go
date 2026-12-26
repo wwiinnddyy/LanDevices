@@ -1434,7 +1434,7 @@ func (a *App) ApplyLogtoConfig() {
 	a.logtoRedirect.Set(v.RedirectURI)
 	a.logtoDiscovery.Set(v.DiscoveryURL)
 	a.logtoStatusMsg.Set("已校验：" + v.NormalizedEndpoint)
-	a.appendLog("账户", LogOK, a.hostInfo.Peek().Hostname, "已校验并保存认证服务配置")
+	a.appendLog("账号", LogOK, a.hostInfo.Peek().Hostname, "已校验并保存认证服务配置")
 	a.showNotice(LogOK, "认证服务配置校验通过")
 }
 
@@ -1476,7 +1476,7 @@ func (a *App) SignInLogto() {
 					return
 				}
 				a.logtoStatusMsg.Set(err.Error())
-				a.appendLog("账户", LogWarn, a.hostInfo.Peek().Hostname, "账户登录失败："+err.Error())
+				a.appendLog("账号", LogWarn, a.hostInfo.Peek().Hostname, "灵方账号登录失败："+err.Error())
 				a.showNotice(LogWarn, err.Error())
 				return
 			}
@@ -1492,7 +1492,7 @@ func (a *App) SignInLogto() {
 				label = sess.User.ID
 			}
 			a.logtoStatusMsg.Set("")
-			a.appendLog("账户", LogOK, a.hostInfo.Peek().Hostname, "已登录账户："+label)
+			a.appendLog("账号", LogOK, a.hostInfo.Peek().Hostname, "已登录灵方账号："+label)
 			a.showNotice(LogOK, "欢迎回来，"+label)
 		})
 	}()
@@ -1500,7 +1500,7 @@ func (a *App) SignInLogto() {
 
 // RefreshLogtoSession rotates the refresh token and reloads profile claims.
 func (a *App) RefreshLogtoSession() {
-	a.logtoStatusMsg.Set("正在刷新账户资料…")
+	a.logtoStatusMsg.Set("正在刷新账号资料…")
 	go func() {
 		ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
 		defer cancel()
@@ -1508,13 +1508,13 @@ func (a *App) RefreshLogtoSession() {
 		a.post(func() {
 			if err != nil {
 				a.logtoStatusMsg.Set("刷新失败：" + err.Error())
-				a.showNotice(LogWarn, "刷新账户资料失败："+err.Error())
+				a.showNotice(LogWarn, "刷新账号资料失败："+err.Error())
 				return
 			}
 			a.authUser.Set(sess.User)
 			a.authState.Set(string(auth.StateSignedIn))
 			a.logtoStatusMsg.Set("")
-			a.showNotice(LogOK, "已刷新账户资料")
+			a.showNotice(LogOK, "已刷新账号资料")
 		})
 	}()
 }
@@ -1532,6 +1532,6 @@ func (a *App) SignOutLogto() {
 	a.authUser.Set(auth.User{})
 	a.authState.Set(string(a.authProvider.State()))
 	a.logtoStatusMsg.Set("")
-	a.appendLog("账户", LogInfo, a.hostInfo.Peek().Hostname, "已退出当前账户")
+	a.appendLog("账号", LogInfo, a.hostInfo.Peek().Hostname, "已退出灵方账号")
 	a.showNotice(LogInfo, "已退出登录")
 }

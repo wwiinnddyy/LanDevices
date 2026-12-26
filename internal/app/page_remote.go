@@ -279,12 +279,12 @@ func (a *App) remoteInfoPanel() {
 				{ID: "relay", Key: "中继策略", Value: "直连无中转（局域网 / VPN / 异地组网直达）"},
 				{ID: "oscap", Key: "本平台能力", Value: supportDesc},
 				{ID: "codec", Key: "当前编码", Value: "JPEG 帧流（静止零流量）；后续可扩展硬件 H.264/HEVC"},
-				{ID: "account", Key: "当前账户", Value: authText},
+				{ID: "account", Key: "灵方账号", Value: authText},
 			}
 		})
 
 		ui.Box().BaseStyle(rowBase, s.Gap(10)).Children(func() {
-			button.Solid("管理账户", func() { a.activePage.Set(PageSettings) })
+			button.Solid("管理账号", func() { a.activePage.Set(PageSettings) })
 		})
 	})
 }

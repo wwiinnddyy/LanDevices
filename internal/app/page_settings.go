@@ -50,7 +50,7 @@ func (a *App) settingsPage() {
 		})
 
 		floatCard().Style(fillW).Children(func() {
-			kit.CardHead("user-round-key", "阑山账户", func() {
+			kit.CardHead("user-round-key", "灵方账号", func() {
 				ui.DynamicOn(a.authState.Get, func(st string) {
 					switch auth.State(st) {
 					case auth.StateSignedIn:
@@ -121,8 +121,8 @@ func (a *App) settingsPage() {
 
 					ui.Box().BaseStyle(rowBase, s.Gap(14)).Style(fillW).Children(func() {
 						ui.Column().BaseStyle(colBase, s.Gap(3)).Style(flexGrow).Children(func() {
-							ui.Text("登录你的账户").Style(bold, s.FontSize(kit.Rem(0.95)))
-							kit.Muted("支持邮箱、用户名、Passkey 及第三方快捷登录，登录后同步账户资料。").Style(s.FontSize(kit.Rem(0.8)))
+							ui.Text("登录你的灵方账号").Style(bold, s.FontSize(kit.Rem(0.95)))
+							kit.Muted("支持邮箱、用户名、Passkey 及第三方快捷登录，登录后同步账号资料。").Style(s.FontSize(kit.Rem(0.8)))
 						})
 						button.Ghost(func() string {
 							if a.authShowAdv.Get() {
