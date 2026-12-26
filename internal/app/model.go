@@ -11,6 +11,7 @@ const (
 	PageAntivirus = "antivirus"
 	PageCleaner   = "cleaner"
 	PageFreeze    = "freeze"
+	PageRemote    = "remote"
 	PageDevice    = "device"
 	PagePolicies  = "policies"
 	PageUpdates   = "updates"

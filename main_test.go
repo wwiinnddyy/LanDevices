@@ -9,9 +9,36 @@ import (
 
 	"github.com/egoist/mygo/ui"
 	"github.com/wwiinnddyy/LanDevices/internal/app"
+	"github.com/wwiinnddyy/LanDevices/internal/auth"
 	"github.com/wwiinnddyy/LanDevices/internal/cleaner"
+	"github.com/wwiinnddyy/LanDevices/internal/remote"
 	"github.com/wwiinnddyy/LanDevices/internal/sysinfo"
 )
+
+type fakeRemoteBackend struct {
+	det      remote.Detection
+	status   remote.DeviceStatus
+	turnSet  remote.TurnMode
+	launched bool
+}
+
+func (f *fakeRemoteBackend) Detect(string) remote.Detection { return f.det }
+func (f *fakeRemoteBackend) QueryStatus(context.Context, string) (remote.DeviceStatus, error) {
+	return f.status, nil
+}
+func (f *fakeRemoteBackend) SetTurnMode(_ context.Context, _ string, mode remote.TurnMode) error {
+	f.turnSet = mode
+	return nil
+}
+func (f *fakeRemoteBackend) SetServer(context.Context, string, string) error   { return nil }
+func (f *fakeRemoteBackend) SetPassword(context.Context, string, string) error { return nil }
+func (f *fakeRemoteBackend) QueryService(context.Context, string) (remote.ServiceStatus, error) {
+	return remote.ServiceStatus{Responds: true}, nil
+}
+func (f *fakeRemoteBackend) LaunchHost(string, bool) error {
+	f.launched = true
+	return nil
+}
 
 type testCleanerProvider struct {
 	roots []string
@@ -103,8 +130,24 @@ func TestLanDevicesClientFlows(t *testing.T) {
 	}
 
 	var minCalls, maxCalls, closeCalls int
+	fakeRemote := &fakeRemoteBackend{
+		det: remote.Detection{
+			Found:      true,
+			BinaryPath: "/fake/crossdesk",
+			Source:     "custom",
+			Settings:   remote.LocalSettings{HasConfig: true, TurnMode: remote.TurnOff},
+		},
+		status: remote.DeviceStatus{
+			DeviceID: "012345678",
+			Online:   false,
+			Mode:     "stopped",
+			TurnMode: remote.TurnOff,
+		},
+	}
 	console := app.NewWithOptions(app.Options{
 		Cleaner:     cleaner.NewWithProvider(testCleanerProvider{roots: []string{tmp}}),
+		Remote:      fakeRemote,
+		Auth:        auth.NewLogtoStub(),
 		CollectInfo: func() sysinfo.Info { return fakeInfo },
 		Window: app.WindowActions{
 			Minimize:       func() { minCalls++ },
@@ -177,6 +220,23 @@ func TestLanDevicesClientFlows(t *testing.T) {
 		t.Errorf("expected frozen preview state; texts=%q", tt.Texts())
 	}
 	assertClean(t, tt, "freeze")
+
+	// Remote control page (CrossDesk sidecar, no-relay default).
+	if err := tt.Click("远程协助"); err != nil {
+		t.Fatalf("nav remote: %v", err)
+	}
+	tt.Frame()
+	if !tt.HasText("CrossDesk 已就绪") || !tt.HasText("192.168.1.10:52888") {
+		t.Fatalf("remote page missing expected sidecar state; texts=%q", tt.Texts())
+	}
+	if err := tt.Click("关闭中转"); err != nil {
+		t.Fatalf("click disable relay: %v", err)
+	}
+	waitForText(t, tt, "已关闭中继（TURN: off），仅允许直连")
+	if fakeRemote.turnSet != remote.TurnOff {
+		t.Errorf("expected TURN off call, got %q", fakeRemote.turnSet)
+	}
+	assertClean(t, tt, "remote")
 
 	// Cleaner page real scan & clean on isolated temp dir.
 	if err := tt.Click("垃圾清理"); err != nil {
@@ -261,11 +321,13 @@ func TestLanDevicesClientFlows(t *testing.T) {
 		t.Fatalf("nav settings: %v", err)
 	}
 	tt.Frame()
-	if !tt.HasText("集控服务端接入（客户端预留）") {
-		t.Errorf("settings page missing enrollment section; texts=%q", tt.Texts())
+	if !tt.HasText("Logto 账户（OIDC 接口已预留）") || !tt.HasText("集控服务端接入（客户端预留）") {
+		t.Errorf("settings page missing account/enrollment sections; texts=%q", tt.Texts())
 	}
 	assertClean(t, tt, "settings")
 
+	tt.Scroll(ui.Point{X: 600, Y: 400}, 0, 800)
+	tt.Frame()
 	if err := tt.Click("软件与更新"); err != nil {
 		t.Fatalf("nav updates from settings: %v", err)
 	}

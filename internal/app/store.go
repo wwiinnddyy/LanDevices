@@ -10,7 +10,9 @@ import (
 	"github.com/ELY-Open-Source/CrychicUI/sound"
 	"github.com/egoist/mygo"
 	"github.com/egoist/mygo/ui"
+	"github.com/wwiinnddyy/LanDevices/internal/auth"
 	"github.com/wwiinnddyy/LanDevices/internal/cleaner"
+	"github.com/wwiinnddyy/LanDevices/internal/remote"
 	"github.com/wwiinnddyy/LanDevices/internal/sysinfo"
 )
 
@@ -21,18 +23,22 @@ type WindowActions struct {
 	Close          func()
 }
 
-// Options lets tests inject a custom cleaner backend or host info collector.
+// Options lets tests inject custom backends or host info collectors.
 type Options struct {
 	Cleaner     cleaner.Cleaner
+	Remote      remote.Backend
+	Auth        auth.Provider
 	CollectInfo func() sysinfo.Info
 	Window      WindowActions
 }
 
 // App holds the reactive state and actions for the LanDevices desktop client.
 type App struct {
-	ctx         *ui.Context
-	cleaner     cleaner.Cleaner
-	collectInfo func() sysinfo.Info
+	ctx           *ui.Context
+	cleaner       cleaner.Cleaner
+	remoteBackend remote.Backend
+	authProvider  auth.Provider
+	collectInfo   func() sysinfo.Info
 	winActions  WindowActions
 	maximized   *ui.Signal[bool]
 
@@ -71,6 +77,29 @@ type App struct {
 	freezeMode        *ui.Signal[string] // "thawed", "frozen", "once"
 	freezeSysEnabled  *ui.Signal[bool]
 	freezeDataEnabled *ui.Signal[bool]
+
+	// Remote control (CrossDesk out-of-process sidecar, no-relay default)
+	remoteTab         *ui.Signal[string]
+	remoteCustomPath  *ui.Signal[string]
+	remoteDet         *ui.Signal[remote.Detection]
+	remoteStatus      *ui.Signal[remote.DeviceStatus]
+	remoteStatusOK    *ui.Signal[bool]
+	remotePeerAddr    *ui.Signal[string]
+	remotePeerResult  *ui.Signal[string]
+	remoteNewPwd      *ui.Signal[string]
+	remoteServerInput *ui.Signal[string]
+	remoteTurnMode    *ui.Signal[string]
+	remoteRefreshing  *ui.Signal[bool]
+	remoteHeadless    *ui.Signal[bool]
+	remoteServiceMsg  *ui.Signal[string]
+
+	// Logto account configuration & state layer (OIDC PKCE wired later)
+	authState      *ui.Signal[string]
+	logtoEndpoint  *ui.Signal[string]
+	logtoAppID     *ui.Signal[string]
+	logtoRedirect  *ui.Signal[string]
+	logtoDiscovery *ui.Signal[string]
+	logtoStatusMsg *ui.Signal[string]
 
 	// Dialog & refresh indicators
 	clearLogsConfirm *ui.Signal[bool]
@@ -136,14 +165,30 @@ func NewWithOptions(opts Options) *App {
 	if cl == nil {
 		cl = cleaner.New()
 	}
+	rb := opts.Remote
+	if rb == nil {
+		rb = remote.New()
+	}
+	ap := opts.Auth
+	if ap == nil {
+		ap = auth.NewLogtoStub()
+	}
 	collect := opts.CollectInfo
 	if collect == nil {
 		collect = sysinfo.Collect
 	}
 	info := collect()
+	det := rb.Detect("")
+	initTurn := string(remote.TurnOff)
+	if det.Settings.HasConfig && det.Settings.TurnMode != "" {
+		initTurn = string(det.Settings.TurnMode)
+	}
+	authCfg := ap.Config()
 
 	a := &App{
 		cleaner:        cl,
+		remoteBackend:  rb,
+		authProvider:   ap,
 		collectInfo:    collect,
 		winActions:     opts.Window,
 		maximized:      ui.NewSignal(false),
@@ -166,6 +211,25 @@ func NewWithOptions(opts Options) *App {
 		freezeMode:        ui.NewSignal("thawed"),
 		freezeSysEnabled:  ui.NewSignal(true),
 		freezeDataEnabled: ui.NewSignal(false),
+		remoteTab:         ui.NewSignal("IP 直连"),
+		remoteCustomPath:  ui.NewSignal(""),
+		remoteDet:         ui.NewSignal(det),
+		remoteStatus:      ui.NewSignal(remote.DeviceStatus{}),
+		remoteStatusOK:    ui.NewSignal(false),
+		remotePeerAddr:    ui.NewSignal(""),
+		remotePeerResult:  ui.NewSignal(""),
+		remoteNewPwd:      ui.NewSignal(""),
+		remoteServerInput: ui.NewSignal(""),
+		remoteTurnMode:    ui.NewSignal(initTurn),
+		remoteRefreshing:  ui.NewSignal(false),
+		remoteHeadless:    ui.NewSignal(false),
+		remoteServiceMsg:  ui.NewSignal(""),
+		authState:         ui.NewSignal(string(ap.State())),
+		logtoEndpoint:     ui.NewSignal(authCfg.Endpoint),
+		logtoAppID:        ui.NewSignal(authCfg.AppID),
+		logtoRedirect:     ui.NewSignal(authCfg.RedirectURI),
+		logtoDiscovery:    ui.NewSignal(ap.DiscoveryURL()),
+		logtoStatusMsg:    ui.NewSignal(""),
 		cleanLastFreed:    ui.NewSignal(int64(0)),
 		cleanLastFiles:   ui.NewSignal(0),
 		cleanLastSkip:    ui.NewSignal(0),
@@ -1011,4 +1075,245 @@ func (a *App) ToggleDarkQuick(dark bool) {
 func (a *App) ApplySound() {
 	sound.SetEnabled(a.soundEnabled.Peek())
 	sound.SetVolume(a.soundVolume.Peek() / 100)
+}
+
+// DetectRemote rescans sidecar, install directories, and PATH for CrossDesk.
+func (a *App) DetectRemote(notify bool) {
+	det := a.remoteBackend.Detect(a.remoteCustomPath.Peek())
+	a.remoteDet.Set(det)
+	if det.Settings.HasConfig && det.Settings.TurnMode != "" {
+		a.remoteTurnMode.Set(string(det.Settings.TurnMode))
+	}
+	if !notify {
+		return
+	}
+	if det.Found {
+		a.showNotice(LogOK, "已检测到 CrossDesk："+det.BinaryPath)
+	} else {
+		a.showNotice(LogWarn, "未检测到 CrossDesk，请将程序放入 sidecar/crossdesk 或填写路径")
+	}
+}
+
+// RefreshRemoteStatus queries CrossDesk --device-status (and Windows service ping) off the UI thread.
+func (a *App) RefreshRemoteStatus() {
+	det := a.remoteDet.Peek()
+	if !det.Found {
+		a.remoteStatusOK.Set(false)
+		a.showNotice(LogWarn, "未检测到 CrossDesk，无法查询设备状态")
+		return
+	}
+	a.remoteRefreshing.Set(true)
+	bin := det.BinaryPath
+	svc := det.ServicePath
+	go func() {
+		ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+		defer cancel()
+		st, err := a.remoteBackend.QueryStatus(ctx, bin)
+		var svcMsg string
+		if svc != "" {
+			if ss, sErr := a.remoteBackend.QueryService(ctx, svc); sErr == nil {
+				if ss.Responds {
+					svcMsg = "Windows 后台服务：响应正常"
+				} else if ss.Error != "" {
+					svcMsg = "Windows 后台服务：" + ss.Error
+				}
+			}
+		}
+		a.post(func() {
+			a.remoteRefreshing.Set(false)
+			if svcMsg != "" {
+				a.remoteServiceMsg.Set(svcMsg)
+			}
+			if err != nil {
+				a.remoteStatusOK.Set(false)
+				a.showNotice(LogWarn, err.Error())
+				return
+			}
+			a.remoteStatus.Set(st)
+			a.remoteStatusOK.Set(true)
+			if st.TurnMode != "" {
+				a.remoteTurnMode.Set(string(st.TurnMode))
+			}
+			a.appendLog("远控", LogInfo, a.hostInfo.Peek().Hostname, "已刷新 CrossDesk 设备状态")
+		})
+	}()
+}
+
+// DisableRemoteRelay enforces TURN off (no-relay policy) on the detected CrossDesk host.
+func (a *App) DisableRemoteRelay() {
+	a.remoteTurnMode.Set(string(remote.TurnOff))
+	a.ApplyRemoteTurnMode(string(remote.TurnOff))
+}
+
+// ApplyRemoteTurnMode runs `crossdesk --device-set-turn <mode>`.
+func (a *App) ApplyRemoteTurnMode(mode string) {
+	det := a.remoteDet.Peek()
+	if !det.Found {
+		a.showNotice(LogWarn, "未检测到 CrossDesk；已记录默认无中转偏好（off）")
+		return
+	}
+	bin := det.BinaryPath
+	go func() {
+		ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+		defer cancel()
+		err := a.remoteBackend.SetTurnMode(ctx, bin, remote.TurnMode(mode))
+		a.post(func() {
+			if err != nil {
+				a.showNotice(LogErr, err.Error())
+				return
+			}
+			a.remoteTurnMode.Set(mode)
+			if a.remoteStatusOK.Peek() {
+				cur := a.remoteStatus.Peek()
+				cur.TurnMode = remote.TurnMode(mode)
+				a.remoteStatus.Set(cur)
+			}
+			msg := "已更新中继策略为：" + mode
+			if mode == string(remote.TurnOff) {
+				msg = "已关闭中继（TURN: off），仅允许直连"
+			}
+			a.appendLog("远控", LogOK, a.hostInfo.Peek().Hostname, msg)
+			a.showNotice(LogOK, msg)
+		})
+	}()
+}
+
+// ApplyRemoteServer updates CrossDesk's signaling endpoint or restores public mode.
+func (a *App) ApplyRemoteServer() {
+	norm, err := remote.ValidateServerEndpoint(a.remoteServerInput.Peek())
+	if err != nil {
+		a.showNotice(LogWarn, err.Error())
+		return
+	}
+	det := a.remoteDet.Peek()
+	if !det.Found {
+		a.showNotice(LogWarn, "未检测到 CrossDesk，请先放置 sidecar 程序")
+		return
+	}
+	bin := det.BinaryPath
+	go func() {
+		ctx, cancel := context.WithTimeout(context.Background(), 8*time.Second)
+		defer cancel()
+		err := a.remoteBackend.SetServer(ctx, bin, norm)
+		a.post(func() {
+			if err != nil {
+				a.showNotice(LogErr, err.Error())
+				return
+			}
+			a.appendLog("远控", LogOK, a.hostInfo.Peek().Hostname, "已切换 CrossDesk 信令服务器："+norm)
+			a.showNotice(LogOK, "已切换信令服务器："+norm)
+		})
+	}()
+}
+
+// GenerateRemotePassword fills a cryptographically random 6-char alphanumeric password.
+func (a *App) GenerateRemotePassword() {
+	pwd, err := remote.GeneratePassword()
+	if err != nil {
+		a.showNotice(LogErr, err.Error())
+		return
+	}
+	a.remoteNewPwd.Set(pwd)
+	a.showNotice(LogInfo, "已生成 6 位随机连接密码，点击“写入密码”生效")
+}
+
+// ApplyRemotePassword sends the 6-char ID password to CrossDesk over stdin without logging it.
+func (a *App) ApplyRemotePassword() {
+	pwd := a.remoteNewPwd.Peek()
+	if err := remote.ValidateConnectionPassword(pwd); err != nil {
+		a.showNotice(LogWarn, err.Error())
+		return
+	}
+	det := a.remoteDet.Peek()
+	if !det.Found {
+		a.showNotice(LogWarn, "未检测到 CrossDesk，请先放置 sidecar 程序")
+		return
+	}
+	bin := det.BinaryPath
+	go func() {
+		ctx, cancel := context.WithTimeout(context.Background(), 8*time.Second)
+		defer cancel()
+		err := a.remoteBackend.SetPassword(ctx, bin, pwd)
+		a.post(func() {
+			if err != nil {
+				a.showNotice(LogErr, err.Error())
+				return
+			}
+			a.remoteNewPwd.Set("")
+			a.appendLog("远控", LogOK, a.hostInfo.Peek().Hostname, "已通过标准输入更新 CrossDesk ID 连接密码")
+			a.showNotice(LogOK, "已更新 ID 连接密码")
+		})
+	}()
+}
+
+// ValidateRemotePeer checks and normalizes a Direct IP target (defaults to port 52888).
+func (a *App) ValidateRemotePeer() {
+	norm, _, _, err := remote.ValidateDirectAddress(a.remotePeerAddr.Peek())
+	if err != nil {
+		a.remotePeerResult.Set("格式错误：" + err.Error())
+		a.showNotice(LogWarn, err.Error())
+		return
+	}
+	a.remotePeerAddr.Set(norm)
+	a.remotePeerResult.Set("地址有效（无中转直连）：" + norm + " · 请在 CrossDesk 中输入目标 6 位 IP 密码连接")
+	a.showNotice(LogOK, "直连地址校验通过："+norm)
+}
+
+// LaunchRemoteHost starts the external CrossDesk sidecar process if installed.
+func (a *App) LaunchRemoteHost() {
+	det := a.remoteDet.Peek()
+	if !det.Found {
+		a.showNotice(LogWarn, "未检测到 CrossDesk，请先放置于 sidecar/crossdesk 或填写自定义路径")
+		return
+	}
+	if err := a.remoteBackend.LaunchHost(det.BinaryPath, a.remoteHeadless.Peek()); err != nil {
+		a.showNotice(LogErr, err.Error())
+		return
+	}
+	a.appendLog("远控", LogOK, a.hostInfo.Peek().Hostname, "已启动 CrossDesk 独立进程")
+	a.showNotice(LogOK, "已启动 CrossDesk")
+}
+
+// ApplyLogtoConfig validates and stores Logto OIDC settings inside the account provider interface.
+func (a *App) ApplyLogtoConfig() {
+	v, err := a.authProvider.Configure(auth.Config{
+		Endpoint:    a.logtoEndpoint.Peek(),
+		AppID:       a.logtoAppID.Peek(),
+		RedirectURI: a.logtoRedirect.Peek(),
+	})
+	a.authState.Set(string(a.authProvider.State()))
+	if err != nil {
+		a.logtoDiscovery.Set("")
+		a.logtoStatusMsg.Set(err.Error())
+		a.showNotice(LogWarn, err.Error())
+		return
+	}
+	a.logtoEndpoint.Set(v.NormalizedEndpoint)
+	a.logtoRedirect.Set(v.RedirectURI)
+	a.logtoDiscovery.Set(v.DiscoveryURL)
+	a.logtoStatusMsg.Set("Discovery：" + v.DiscoveryURL)
+	a.appendLog("账户", LogOK, a.hostInfo.Peek().Hostname, "已校验并保存 Logto OIDC 配置（待接登录回调）")
+	a.showNotice(LogOK, "Logto 配置校验通过，已就绪待接 OIDC 登录")
+}
+
+// SignInLogto invokes the account provider; reports honest pending state until real PKCE is wired.
+func (a *App) SignInLogto() {
+	_, err := a.authProvider.SignIn(context.Background())
+	if err != nil {
+		a.logtoStatusMsg.Set(err.Error())
+		a.showNotice(LogInfo, err.Error())
+		return
+	}
+	a.authState.Set(string(a.authProvider.State()))
+}
+
+// SignOutLogto resets the account session state cleanly.
+func (a *App) SignOutLogto() {
+	if err := a.authProvider.SignOut(context.Background()); err != nil {
+		a.showNotice(LogErr, err.Error())
+		return
+	}
+	a.authState.Set(string(a.authProvider.State()))
+	a.logtoStatusMsg.Set("")
+	a.showNotice(LogInfo, "已退出 Logto 账户状态")
 }

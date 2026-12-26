@@ -6,6 +6,8 @@
 
 - `internal/cleaner/`：分平台垃圾清理后端（`cleaner_windows.go`、`cleaner_darwin.go`、`cleaner_linux.go`、`cleaner_other.go`）
 - `internal/sysinfo/`：分平台本机硬件与存储空间采集后端
+- `internal/remote/`：**CrossDesk**（`kunkundi/crossdesk` `v1.7.13-4-20261221`，C++ / MiniRTC，GPL-3.0）独立进程 sidecar 适配器：自动发现 `sidecar/crossdesk/` / 系统安装目录 / `PATH`、只读解析 `config.ini`、支持 `--device-status` / `--device-set-turn off` / `--device-set-server` / stdin 写入密码、IPv4/IPv6/mDNS 直连地址校验（默认端口 `52888`，暂不启用中转）
+- `internal/auth/`：**Logto** OIDC 账户接口与配置校验层（`ValidateConfig` 推导 `/oidc/*` 端点并校验回环回调地址），待填入 Logto 域名与 App ID 后接入浏览器 PKCE 登录流程
 
 ## 规划中的平台独立后端（当前仅完成界面预览）
 

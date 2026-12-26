@@ -21,6 +21,7 @@ var navItems = []tabItem{
 	{ID: PageAntivirus, Label: "病毒查杀", Icon: "scan-search"},
 	{ID: PageCleaner, Label: "垃圾清理", Icon: "trash-2"},
 	{ID: PageFreeze, Label: "冰点还原", Icon: "snowflake"},
+	{ID: PageRemote, Label: "远程协助", Icon: "tv-minimal-play"},
 	{ID: PageDevice, Label: "本机信息", Icon: "laptop"},
 	{ID: PagePolicies, Label: "防护", Icon: "sliders-horizontal"},
 	{ID: PageLogs, Label: "日志", Icon: "file-text"},
@@ -69,6 +70,8 @@ func (a *App) View() {
 								a.cleanerPage()
 							case PageFreeze:
 								a.freezePage()
+							case PageRemote:
+								a.remotePage()
 							case PageDevice:
 								a.devicePage()
 							case PagePolicies:
