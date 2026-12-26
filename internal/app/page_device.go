@@ -48,7 +48,6 @@ func (a *App) devicePage() {
 							{ID: "uptime", Key: "连续运行时长", Value: sysinfo.FormatUptime(d.Uptime)},
 							{ID: "home", Key: "用户主目录", Value: d.HomeDir},
 							{ID: "temp", Key: "临时目录", Value: d.TempDir},
-							{ID: "go", Key: "Go 运行时", Value: d.GoVersion},
 						}
 					})
 				})

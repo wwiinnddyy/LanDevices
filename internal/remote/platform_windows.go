@@ -95,7 +95,7 @@ type winInput struct {
 
 // PlatformSupport reports whether built-in capture & input injection work natively on this OS.
 func PlatformSupport() (bool, string) {
-	return true, "Windows 原生 GDI 采集 + SendInput 注入（纯 Go 零 CGO）"
+	return true, "支持本机画面共享与键鼠协同"
 }
 
 func newPlatformCapturer() (Capturer, error) {

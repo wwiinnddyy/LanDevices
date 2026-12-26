@@ -13,8 +13,8 @@ func newPlatformEngine() Engine {
 
 func platformEngines() []EngineOption {
 	return []EngineOption{
-		{ID: "zav", Label: "内置 ZAV"},
-		{ID: "defender", Label: "Defender"},
+		{ID: "zav", Label: "内置引擎"},
+		{ID: "defender", Label: "Windows 安全中心"},
 	}
 }
 

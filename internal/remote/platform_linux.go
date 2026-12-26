@@ -4,7 +4,7 @@ package remote
 
 // PlatformSupport reports built-in capture/input readiness on Linux.
 func PlatformSupport() (bool, string) {
-	return false, "Linux 端待接入 X11/PipeWire 原生采集与注入（可作为控制端直连 Windows）"
+	return false, "当前可发起远程连接，本机被控能力即将支持"
 }
 
 func newPlatformCapturer() (Capturer, error) {

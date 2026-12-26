@@ -4,7 +4,7 @@ package remote
 
 // PlatformSupport reports built-in capture/input readiness on this platform.
 func PlatformSupport() (bool, string) {
-	return false, "当前平台待接入原生屏幕采集与输入注入（可作为控制端发起直连）"
+	return false, "当前可发起远程连接，本机被控能力待支持"
 }
 
 func newPlatformCapturer() (Capturer, error) {

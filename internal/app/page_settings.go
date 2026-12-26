@@ -31,7 +31,7 @@ func (a *App) settingsPage() {
 				ui.Box().BaseStyle(rowBase, s.Gap(12)).Style(fillW).Children(func() {
 					ui.Column().BaseStyle(colBase, s.Gap(2)).Style(flexGrow).Children(func() {
 						ui.Text("交互音效").Style(bold, s.FontSize(kit.Rem(0.92)))
-						kit.Muted("由 CrychicUI 实时合成，不依赖本地音频文件。").Style(s.FontSize(kit.Rem(0.8)))
+						kit.Muted("开启后播放操作反馈提示音。").Style(s.FontSize(kit.Rem(0.8)))
 					})
 					cleanSwitch("交互音效开关", a.soundEnabled, a.ApplySound)
 				})
@@ -158,7 +158,7 @@ func (a *App) settingsPage() {
 
 						ui.Box().BaseStyle(rowBase, s.Gap(12)).Style(fillW).Children(func() {
 							ui.Column().BaseStyle(colBase, s.Gap(2)).Style(s.Width(170), noShrink).Children(func() {
-								ui.Text("应用标识 (App ID)").Style(bold, s.FontSize(kit.Rem(0.88)))
+								ui.Text("应用标识").Style(bold, s.FontSize(kit.Rem(0.88)))
 							})
 							ui.TextInput(a.logtoAppID).Placeholder(auth.DefaultAppID).Label("应用标识").Style(flexGrow)
 						})
@@ -183,7 +183,7 @@ func (a *App) settingsPage() {
 		})
 
 		floatCard().Style(fillW).Children(func() {
-			kit.CardHead("globe", "集控服务端接入（客户端预留）", nil)
+			kit.CardHead("globe", "集控服务", nil)
 			ui.Column().BaseStyle(colBase, s.Gap(14), s.Padding(16)).Style(fillW).Children(func() {
 				ui.Box().BaseStyle(rowBase, s.Gap(12)).Style(fillW).Children(func() {
 					ui.Column().BaseStyle(colBase, s.Gap(2)).Style(s.Width(200), noShrink).Children(func() {
@@ -200,7 +200,7 @@ func (a *App) settingsPage() {
 					})
 					ui.TextInput(a.serverURL).Placeholder("https://console.example.com").Label("集控服务地址").Style(flexGrow)
 					button.Outline("申请接入", func() {
-						a.showNotice(LogInfo, "集控服务端尚未上线，当前保持本地独立客户端模式")
+						a.showNotice(LogInfo, "集控服务暂未连接，当前为本地模式")
 					})
 				})
 
@@ -225,25 +225,23 @@ func (a *App) settingsPage() {
 		})
 
 		floatCard().Style(fillW).Children(func() {
-			kit.CardHead("info", "关于阑山设备客户端", func() {
+			kit.CardHead("info", "关于阑山设备", func() {
 				button.Ghost("软件与更新", func() { a.activePage.Set(PageUpdates) })
 				button.CopyButton("复制环境信息", func() string {
 					d := a.hostInfo.Get()
-					return fmt.Sprintf("LanDevices 0.1.0 | %s | %s | %s", d.Hostname, d.PlatformName, d.GoVersion)
+					return fmt.Sprintf("LanDevices 0.1.0 | %s | %s", d.Hostname, d.PlatformName)
 				}, button.CopyButtonOptions{
-					OnCopy: func() { a.showNotice(LogInfo, "已复制客户端环境信息") },
+					OnCopy: func() { a.showNotice(LogInfo, "已复制环境信息") },
 				})
 			})
 			ui.Box().BaseStyle(s.Padding(14, 16)).Style(fillW).Children(func() {
 				display.DescriptionList(func() []display.KeyValuePair {
 					d := a.hostInfo.Get()
 					return []display.KeyValuePair{
-						{ID: "name", Key: "应用名称", Value: "阑山设备 (LanDevices) 客户端"},
+						{ID: "name", Key: "应用名称", Value: "阑山设备"},
 						{ID: "ver", Key: "当前版本", Value: "0.1.0"},
 						{ID: "os", Key: "当前平台", Value: d.PlatformName},
-						{ID: "fw", Key: "桌面框架", Value: "MyGo v1.0.0-beta.15 (Pure Go)"},
-						{ID: "ui", Key: "组件库", Value: "ELY-Open-Source/CrychicUI v1.1.1"},
-						{ID: "mode", Key: "运行模式", Value: "本地独立模式（垃圾清理与本机信息为真实实现）"},
+						{ID: "mode", Key: "运行模式", Value: "本地模式"},
 					}
 				})
 			})

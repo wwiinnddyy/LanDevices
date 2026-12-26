@@ -78,20 +78,20 @@ func (a *App) remoteHero() {
 					if running {
 						kit.Chip("被控服务运行中", s.Palette.Success)
 					} else {
-						kit.Chip("内置 QUIC · 待开启被控", s.Palette.TextMuted)
+						kit.Chip("未开启被控", s.Palette.TextMuted)
 					}
 				})
-				kit.Chip("直连无中转", s.Palette.Accent)
+				kit.Chip("加密直连", s.Palette.Accent)
 			})
 
 			kit.Muted(func() string {
 				if a.rcHostRunning.Get() {
 					if peer := a.rcHostPeer.Get(); peer != "" {
-						return "主控端已连接：" + peer + " · TLS 1.3 加密直连"
+						return "已连接：" + peer
 					}
-					return "正在监听 UDP " + a.rcHostAddr.Get() + " · 无需安装第三方软件"
+					return "等待连接：" + a.rcHostAddr.Get()
 				}
-				return supportDesc + " · 单程序内置，无 Rust / 无中转"
+				return supportDesc
 			}).Style(s.FontSize(kit.Rem(0.88)))
 
 			ui.Box().BaseStyle(rowBase, s.Gap(10), s.Padding(4, 0, 0, 0)).Children(func() {
@@ -115,9 +115,9 @@ func (a *App) remoteSummaryCards() {
 	ui.Box().BaseStyle(rowBase, s.Gap(16)).Style(fillW).Children(func() {
 		arrive(kpiCard("wifi", "本机直连地址", a.localDirectEndpoint, func() string {
 			if a.rcHostRunning.Get() {
-				return "QUIC / UDP 正在监听"
+				return "正在等待连接"
 			}
-			return "开启被控后允许直连"
+			return "开启被控后允许连接"
 		}, s.Palette.Accent))
 		arrive(kpiCard("shield-check", "访问验证码", func() string {
 			if !a.rcHostShowPwd.Get() {
@@ -125,7 +125,7 @@ func (a *App) remoteSummaryCards() {
 			}
 			return a.rcHostPassword.Get()
 		}, func() string {
-			return "6 位随机码，TLS 1.3 常量时间校验"
+			return "6 位随机验证码"
 		}, s.Palette.Success))
 		arrive(kpiCard("waypoints", "设备指纹", func() string {
 			if fp := a.rcHostFP.Get(); fp != "" {
@@ -133,7 +133,7 @@ func (a *App) remoteSummaryCards() {
 			}
 			return "待开启生成"
 		}, func() string {
-			return "SHA-256 证书指纹（防中间人）"
+			return "用于核对目标设备身份"
 		}, s.Palette.TextMuted))
 	})
 }
@@ -193,7 +193,7 @@ func (a *App) remoteConnectPanel() {
 		})
 
 		ui.Box().BaseStyle(rowBase, s.Justify(s.SpaceBetween), s.Padding(4, 0, 0, 0)).Style(fillW).Children(func() {
-			kit.Muted("连接后直接在当前窗口内显示对方桌面并同步键鼠，全程 QUIC + TLS 1.3 直连。").Style(s.FontSize(kit.Rem(0.8)))
+			kit.Muted("连接后可直接查看对方桌面并协同操作，数据全程加密直连。").Style(s.FontSize(kit.Rem(0.8)))
 			ui.Box().BaseStyle(rowBase, s.Gap(10)).Children(func() {
 				ui.Show(a.rcConnecting.Get, func() {
 					feedback.OrbitLoader("正在直连").Style(s.Size(18, 18))
@@ -214,7 +214,7 @@ func (a *App) remoteHostSettingsPanel() {
 		ui.Box().BaseStyle(rowBase, s.Gap(12)).Style(fillW).Children(func() {
 			ui.Column().BaseStyle(colBase, s.Gap(2)).Style(s.Width(190), noShrink).Children(func() {
 				ui.Text("监听端口").Style(bold, s.FontSize(kit.Rem(0.92)))
-				kit.Muted("UDP / QUIC 直连端口（重启被控生效）").Style(s.FontSize(kit.Rem(0.76)))
+				kit.Muted("重启被控服务后生效").Style(s.FontSize(kit.Rem(0.76)))
 			})
 			ui.TextInput(a.rcHostPort).Placeholder("52888").Label("监听端口").Style(s.Width(140))
 			ui.Box().Style(flexGrow)
@@ -274,11 +274,9 @@ func (a *App) remoteInfoPanel() {
 				authText = "已登录：" + name
 			}
 			return []display.KeyValuePair{
-				{ID: "engine", Key: "远控架构", Value: "单程序内置纯 Go 引擎（无需安装第三方远控）"},
-				{ID: "proto", Key: "传输与加密", Value: "QUIC + TLS 1.3 (quic-go v0.67.0) · SHA-256 指纹校验"},
-				{ID: "relay", Key: "中继策略", Value: "直连无中转（局域网 / VPN / 异地组网直达）"},
-				{ID: "oscap", Key: "本平台能力", Value: supportDesc},
-				{ID: "codec", Key: "当前编码", Value: "JPEG 帧流（静止零流量）；后续可扩展硬件 H.264/HEVC"},
+				{ID: "mode", Key: "连接方式", Value: "点对点加密直连（不经中转）"},
+				{ID: "verify", Key: "身份核验", Value: "访问验证码与设备指纹双重校验"},
+				{ID: "oscap", Key: "本机能力", Value: supportDesc},
 				{ID: "account", Key: "灵方账号", Value: authText},
 			}
 		})

@@ -1283,8 +1283,8 @@ func (a *App) StartRemoteHost() {
 	a.rcHostPassword.Set(info.Password)
 	a.rcHostFP.Set(info.Fingerprint)
 	a.rcHostPeer.Set("")
-	a.appendLog("远控", LogOK, a.hostInfo.Peek().Hostname, "已开启内置 QUIC 直连被控服务（端口 "+port+"，无中转）")
-	a.showNotice(LogOK, "已开启本机远控服务，等待直连")
+	a.appendLog("远控", LogOK, a.hostInfo.Peek().Hostname, "已开启本机远程协助（端口 "+port+"）")
+	a.showNotice(LogOK, "已开启本机远程协助，等待连接")
 }
 
 // StopRemoteHost closes the built-in listener and any active viewer session.
@@ -1293,8 +1293,8 @@ func (a *App) StopRemoteHost() {
 	a.rcHostRunning.Set(false)
 	a.rcHostAddr.Set("")
 	a.rcHostPeer.Set("")
-	a.appendLog("远控", LogInfo, a.hostInfo.Peek().Hostname, "已停止内置远控服务")
-	a.showNotice(LogInfo, "已停止本机远控服务")
+	a.appendLog("远控", LogInfo, a.hostInfo.Peek().Hostname, "已停止本机远程协助")
+	a.showNotice(LogInfo, "已停止本机远程协助")
 }
 
 // RotateRemotePassword generates a new 6-char access code and applies it to the running host.
@@ -1380,7 +1380,7 @@ func (a *App) ConnectRemote() {
 			a.rcStats.Set(stats)
 			a.rcConnected.Set(true)
 			a.rcTargetFP.Set(stats.PeerFingerprint)
-			a.appendLog("远控", LogOK, norm, "已建立内置 QUIC 直连远控会话")
+			a.appendLog("远控", LogOK, norm, "已建立远程协助连接")
 			a.showNotice(LogOK, "已连接 "+stats.HostName+"（"+norm+"）")
 		})
 	}()

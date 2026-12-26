@@ -12,12 +12,10 @@ import (
 
 func freezeBackendHint() string {
 	switch runtime.GOOS {
-	case "windows":
-		return "Windows 端计划移植现有方案（UWF / 差分还原） · 界面预览"
-	case "linux":
-		return "Linux 端计划移植现有方案（overlayfs / 快照回滚） · 界面预览"
+	case "windows", "linux":
+		return "重启后自动恢复至基准状态（功能接入中）"
 	default:
-		return "按目标平台独立适配系统还原方案 · 界面预览"
+		return "系统还原功能接入中"
 	}
 }
 

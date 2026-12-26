@@ -289,7 +289,7 @@ func (s *Server) handleCreateOrg(w http.ResponseWriter, r *http.Request) {
 	name := strings.TrimSpace(body.Name)
 	slug := strings.ToLower(strings.TrimSpace(body.Slug))
 	if name == "" || !slugRe.MatchString(slug) {
-		writeErr(w, http.StatusBadRequest, "请填写组织名称和合法的英文标识（slug，小写字母/数字/短横线）")
+		writeErr(w, http.StatusBadRequest, "请填写组织名称和合法的组织标识（小写字母、数字或短横线）")
 		return
 	}
 	p := principalFrom(r)
@@ -408,7 +408,7 @@ func (s *Server) handleDeleteMember(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if errors.Is(err, store.ErrConflict) {
-		writeErr(w, http.StatusConflict, "至少需保留一名组织拥有者（owner）")
+		writeErr(w, http.StatusConflict, "至少需保留一名组织拥有者")
 		return
 	}
 	if err != nil {
@@ -771,7 +771,7 @@ func (s *Server) handlePublishRule(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if strings.TrimSpace(body.Version) == "" || strings.TrimSpace(body.SHA256) == "" || strings.TrimSpace(body.DownloadURL) == "" {
-		writeErr(w, http.StatusBadRequest, "请填写版本号、SHA-256 与下载地址")
+		writeErr(w, http.StatusBadRequest, "请填写版本号、校验值与下载地址")
 		return
 	}
 	body.ID = newID("rul")

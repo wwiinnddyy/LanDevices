@@ -48,10 +48,34 @@ type NavKey = 'overview' | 'devices' | 'tasks' | 'members' | 'rules'
 
 const TASK_LABELS: Record<TaskKind, string> = {
   health_check: '安全体检',
-  av_scan: 'ZAV 病毒查杀',
+  av_scan: '病毒查杀',
   clean_junk: '垃圾清理',
   freeze_mode: '冰点还原设置',
   remote_info: '远控状态采集',
+}
+
+const TASK_STATUS_LABELS: Record<string, string> = {
+  pending: '等待中',
+  running: '执行中',
+  succeeded: '已完成',
+  failed: '失败',
+  cancelled: '已取消',
+}
+
+const AUDIT_LABELS: Record<string, string> = {
+  'org.create': '创建了组织',
+  'member.upsert': '添加了成员',
+  'member.role': '调整了成员权限',
+  'member.remove': '移除了成员',
+  'token.create': '生成了接入令牌',
+  'token.revoke': '吊销了接入令牌',
+  'device.enroll': '设备已接入',
+  'device.remove': '移除了设备',
+  'task.dispatch': '下发了远程指令',
+  'task.cancel': '取消了远程指令',
+  'task.succeeded': '完成了远程指令',
+  'task.failed': '远程指令执行失败',
+  'rule.publish': '发布了新规则库',
 }
 
 const ROLE_LABELS: Record<Role, string> = {
@@ -356,13 +380,13 @@ export default function App() {
             </button>
           ) : (
             <div className="mb-4 rounded-xl border border-amber-500/30 bg-amber-500/10 p-3 text-xs leading-relaxed text-amber-700 dark:text-amber-300">
-              尚未配置灵方账号 Web 应用标识（<code>LOGTO_SPA_APP_ID</code>）。配置完成后即可启用正式单点登录。
+              灵方账号登录尚未启用，请联系管理员完成接入配置。
             </div>
           )}
 
           {meta?.dev_auth_mode && (
             <form onSubmit={handleDevLogin} className="mt-5 space-y-3 border-t border-slate-200/80 pt-5 dark:border-white/10">
-              <p className="text-xs font-medium text-slate-500 dark:text-slate-400">开发调试登录（DEV_AUTH_MODE）</p>
+              <p className="text-xs font-medium text-slate-500 dark:text-slate-400">本地体验登录</p>
               <input
                 value={devEmail}
                 onChange={(e) => setDevEmail(e.target.value)}
@@ -379,7 +403,7 @@ export default function App() {
                 type="submit"
                 className="w-full rounded-xl border border-sky-500/40 bg-sky-500/10 px-4 py-2 text-sm font-medium text-sky-700 transition hover:bg-sky-500/20 dark:text-sky-300"
               >
-                进入本地调试控制台
+                进入控制台
               </button>
             </form>
           )}
@@ -518,7 +542,7 @@ export default function App() {
                         <div>
                           <span className="font-medium">{a.actor_name || a.actor_id}</span>
                           <span className="mx-2 text-slate-400">·</span>
-                          <span className="text-slate-600 dark:text-slate-300">{a.action}</span>
+                          <span className="text-slate-600 dark:text-slate-300">{AUDIT_LABELS[a.action] ?? a.action}</span>
                         </div>
                         <span className="text-xs text-slate-400">{new Date(a.created_at).toLocaleString()}</span>
                       </div>
@@ -685,7 +709,7 @@ export default function App() {
                         <td className="p-3.5">{TASK_LABELS[t.kind] ?? t.kind}</td>
                         <td className="p-3.5">
                           <span className={`rounded-full px-2.5 py-0.5 text-xs font-medium ${STATUS_BADGE[t.status] ?? ''}`}>
-                            {t.status}
+                            {TASK_STATUS_LABELS[t.status] ?? t.status}
                           </span>
                         </td>
                         <td className="p-3.5 text-xs text-slate-400">{new Date(t.created_at).toLocaleString()}</td>
@@ -713,7 +737,7 @@ export default function App() {
             <div className="space-y-5">
               <div className="ld-card p-5">
                 <div className="mb-3 flex items-center justify-between">
-                  <h3 className="text-sm font-semibold">组织成员与 RBAC 角色</h3>
+                  <h3 className="text-sm font-semibold">组织成员</h3>
                   {canManage && (
                     <button onClick={() => setMemberModal(true)} className="inline-flex items-center gap-1 rounded-xl bg-sky-600 px-3 py-1.5 text-xs font-medium text-white dark:bg-sky-400 dark:text-sky-950">
                       <Plus className="h-3.5 w-3.5" /> 添加成员
@@ -800,20 +824,20 @@ export default function App() {
           ) : (
             <div className="space-y-5">
               <div className="ld-card p-5">
-                <h3 className="text-sm font-semibold">ZAV 病毒特征库分发（.zavdb）</h3>
+                <h3 className="text-sm font-semibold">病毒特征库分发</h3>
                 {latestRule ? (
                   <div className="mt-3 rounded-xl bg-slate-500/5 p-3.5 text-xs space-y-1">
                     <div className="font-medium text-sm">{latestRule.version} ({latestRule.channel})</div>
-                    <div className="font-mono text-slate-500 break-all">SHA-256: {latestRule.sha256}</div>
+                    <div className="font-mono text-slate-500 break-all">校验值: {latestRule.sha256}</div>
                     <div className="text-slate-500">{latestRule.download_url}</div>
                   </div>
                 ) : (
-                  <p className="mt-2 text-sm text-slate-500 dark:text-slate-400">尚未发布线上规则库版本，客户端默认使用内置规则。</p>
+                  <p className="mt-2 text-sm text-slate-500 dark:text-slate-400">尚未发布线上规则库版本，客户端默认使用基础规则。</p>
                 )}
                 {canManage && (
                   <form onSubmit={handlePublishRule} className="mt-4 grid grid-cols-1 gap-3 sm:grid-cols-2">
                     <input value={ruleVersion} onChange={(e) => setRuleVersion(e.target.value)} placeholder="版本号（如 2026.12.26）" className="rounded-xl border border-slate-200 bg-white/80 px-3 py-1.5 text-sm dark:border-white/10 dark:bg-slate-900/60" />
-                    <input value={ruleSha} onChange={(e) => setRuleSha(e.target.value)} placeholder="SHA-256 校验值" className="rounded-xl border border-slate-200 bg-white/80 px-3 py-1.5 text-sm dark:border-white/10 dark:bg-slate-900/60" />
+                    <input value={ruleSha} onChange={(e) => setRuleSha(e.target.value)} placeholder="文件校验值" className="rounded-xl border border-slate-200 bg-white/80 px-3 py-1.5 text-sm dark:border-white/10 dark:bg-slate-900/60" />
                     <input value={ruleUrl} onChange={(e) => setRuleUrl(e.target.value)} placeholder="HTTPS 下载地址" className="sm:col-span-2 rounded-xl border border-slate-200 bg-white/80 px-3 py-1.5 text-sm dark:border-white/10 dark:bg-slate-900/60" />
                     <input value={ruleNotes} onChange={(e) => setRuleNotes(e.target.value)} placeholder="更新说明（可选）" className="sm:col-span-2 rounded-xl border border-slate-200 bg-white/80 px-3 py-1.5 text-sm dark:border-white/10 dark:bg-slate-900/60" />
                     <button type="submit" className="w-fit rounded-xl bg-sky-600 px-4 py-1.5 text-xs font-medium text-white dark:bg-sky-400 dark:text-sky-950">发布元数据</button>
@@ -832,7 +856,7 @@ export default function App() {
                         <div>
                           <span className="font-medium">{a.actor_name || a.actor_id}</span>
                           <span className="mx-2 text-slate-400">·</span>
-                          <span>{a.action}</span>
+                          <span>{AUDIT_LABELS[a.action] ?? a.action}</span>
                         </div>
                         <span className="text-xs text-slate-400">{new Date(a.created_at).toLocaleString()}</span>
                       </div>
@@ -860,7 +884,7 @@ export default function App() {
               <Row label="杀毒引擎" value={`${detailDev.av_engine || '-'} (${detailDev.av_status})`} />
               <Row label="冰点模式" value={detailDev.freeze_mode || '-'} />
               <div className="rounded-xl border border-sky-500/30 bg-sky-500/8 p-3 space-y-2">
-                <div className="text-xs font-medium text-sky-700 dark:text-sky-300">内置 QUIC 直连远控（无中转）</div>
+                <div className="text-xs font-medium text-sky-700 dark:text-sky-300">远程协助直连</div>
                 <div className="flex items-center justify-between gap-2 font-mono text-xs">
                   <span className="truncate">{detailDev.remote_addr || '未开启'}</span>
                   {detailDev.remote_addr && (
@@ -901,7 +925,7 @@ export default function App() {
         <Modal title="新建组织" onClose={() => setNewOrgOpen(false)}>
           <form onSubmit={handleCreateOrg} className="space-y-3">
             <input required value={newOrgName} onChange={(e) => setNewOrgName(e.target.value)} placeholder="组织名称（如：示例学校）" className="w-full rounded-xl border border-slate-200 bg-white/80 px-3 py-2 text-sm dark:border-white/10 dark:bg-slate-900/60" />
-            <input required value={newOrgSlug} onChange={(e) => setNewOrgSlug(e.target.value)} placeholder="英文标识 slug（如：demo-school）" className="w-full rounded-xl border border-slate-200 bg-white/80 px-3 py-2 text-sm dark:border-white/10 dark:bg-slate-900/60" />
+            <input required value={newOrgSlug} onChange={(e) => setNewOrgSlug(e.target.value)} placeholder="组织标识（如：demo-school）" className="w-full rounded-xl border border-slate-200 bg-white/80 px-3 py-2 text-sm dark:border-white/10 dark:bg-slate-900/60" />
             <button type="submit" className="w-full rounded-xl bg-sky-600 py-2 text-sm font-medium text-white dark:bg-sky-400 dark:text-sky-950">创建组织</button>
           </form>
         </Modal>
@@ -932,13 +956,13 @@ export default function App() {
       {memberModal && (
         <Modal title="添加 / 更新组织成员" onClose={() => setMemberModal(false)}>
           <form onSubmit={handleUpsertMember} className="space-y-3">
-            <input required value={memUserId} onChange={(e) => setMemUserId(e.target.value)} placeholder="用户 ID（sub）" className="w-full rounded-xl border border-slate-200 bg-white/80 px-3 py-2 text-sm dark:border-white/10 dark:bg-slate-900/60" />
+            <input required value={memUserId} onChange={(e) => setMemUserId(e.target.value)} placeholder="账号 ID" className="w-full rounded-xl border border-slate-200 bg-white/80 px-3 py-2 text-sm dark:border-white/10 dark:bg-slate-900/60" />
             <input value={memEmail} onChange={(e) => setMemEmail(e.target.value)} placeholder="邮箱" className="w-full rounded-xl border border-slate-200 bg-white/80 px-3 py-2 text-sm dark:border-white/10 dark:bg-slate-900/60" />
             <input value={memName} onChange={(e) => setMemName(e.target.value)} placeholder="显示名称" className="w-full rounded-xl border border-slate-200 bg-white/80 px-3 py-2 text-sm dark:border-white/10 dark:bg-slate-900/60" />
             <select value={memRole} onChange={(e) => setMemRole(e.target.value as Role)} className="w-full rounded-xl border border-slate-200 bg-white/80 px-3 py-2 text-sm dark:border-white/10 dark:bg-slate-900/60">
-              <option value="admin">管理员 (admin)</option>
-              <option value="operator">运维员 (operator)</option>
-              <option value="viewer">只读 (viewer)</option>
+              <option value="admin">管理员</option>
+              <option value="operator">运维员</option>
+              <option value="viewer">只读</option>
             </select>
             <button type="submit" className="w-full rounded-xl bg-sky-600 py-2 text-sm font-medium text-white dark:bg-sky-400 dark:text-sky-950">保存成员</button>
           </form>

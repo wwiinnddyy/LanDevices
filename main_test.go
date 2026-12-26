@@ -211,7 +211,7 @@ func TestLanDevicesClientFlows(t *testing.T) {
 		t.Fatalf("nav remote: %v", err)
 	}
 	tt.Frame()
-	if !tt.HasText("直连无中转") || !tt.HasText("192.168.1.10:52888") {
+	if !tt.HasText("加密直连") || !tt.HasText("192.168.1.10:52888") {
 		t.Fatalf("remote page missing expected built-in state; texts=%q", tt.Texts())
 	}
 	if err := tt.Click("被控设置"); err != nil {
@@ -306,7 +306,7 @@ func TestLanDevicesClientFlows(t *testing.T) {
 		t.Fatalf("nav settings: %v", err)
 	}
 	tt.Frame()
-	if !tt.HasText("灵方账号") || !tt.HasText("立即登录") || !tt.HasText("集控服务端接入（客户端预留）") {
+	if !tt.HasText("灵方账号") || !tt.HasText("立即登录") || !tt.HasText("集控服务") {
 		t.Errorf("settings page missing account/enrollment sections; texts=%q", tt.Texts())
 	}
 	assertClean(t, tt, "settings")

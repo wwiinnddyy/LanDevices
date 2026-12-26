@@ -30,7 +30,7 @@ const (
 	zavVerdictLimited    = 2
 	zavVerdictError      = 3
 	zavScanDefault       = 0
-	zavBuiltInRuleDesc   = "内置 8 规则 + 3 哈希（EICAR / Webshell / 挖矿 / 后门 / 窃密）"
+	zavBuiltInRuleDesc   = "基础防护规则（脚本木马、挖矿与后门特征）"
 )
 
 // Matches include/zav.h `zav_open_opts` (48 bytes on 64-bit).
@@ -89,11 +89,11 @@ func NewZav() *ZavEngine {
 	return &ZavEngine{}
 }
 
-func (z *ZavEngine) Name() string { return "内置 ZAV (Zig)" }
+func (z *ZavEngine) Name() string { return "内置查杀引擎" }
 
 func (z *ZavEngine) ensureInitLocked() error {
 	if z.closed {
-		return errors.New("内置 ZAV 引擎已关闭")
+		return errors.New("内置查杀引擎已关闭")
 	}
 	if z.lib != nil && z.eng != 0 {
 		return nil
@@ -123,7 +123,7 @@ func (z *ZavEngine) ensureInitLocked() error {
 		if openErr != nil {
 			z.initErr = fmt.Errorf("打开内置特征库失败：%w", openErr)
 		} else {
-			z.initErr = fmt.Errorf("打开内置特征库失败（ZAV 状态码 %d）", code)
+			z.initErr = fmt.Errorf("打开内置规则库失败（状态码 %d）", code)
 		}
 		return z.initErr
 	}
@@ -163,10 +163,10 @@ func (z *ZavEngine) Status(context.Context) Status {
 		Available:        true,
 		Enabled:          true,
 		RealTime:         false,
-		SignatureVersion: "v" + z.version + " · MIT",
+		SignatureVersion: "v" + z.version,
 		SignatureUpdated: zavBuiltInRuleDesc,
 		ThreatsCount:     len(z.threats),
-		Detail:           fmt.Sprintf("已内置加载 Zig ZAV v%s（进程内零 CGO 直扫，无需安装外部杀软）", z.version),
+		Detail:           "本地查杀引擎已就绪，可随时执行扫描",
 	}
 }
 
@@ -187,7 +187,7 @@ func (z *ZavEngine) ScanBuffer(data []byte) (verdict uint32, signature string, e
 	res.Size = uint32(unsafe.Sizeof(zavResult{}))
 	rc := z.lib.ScanBuffer(scratch, data, zavScanDefault, &res)
 	if rc != 0 {
-		return zavVerdictError, "", fmt.Errorf("ZAV 扫描调用失败（状态码 %d）", rc)
+		return zavVerdictError, "", fmt.Errorf("扫描调用失败（状态码 %d）", rc)
 	}
 	return res.Verdict, readCStringCopy(res.Signature, res.SignatureLen), nil
 }
@@ -226,7 +226,7 @@ func (z *ZavEngine) Scan(ctx context.Context, typ ScanType, targetPath string) (
 
 	scratch, code, sErr := lib.ScratchNew(eng)
 	if sErr != nil || code != 0 || scratch == 0 {
-		return ScanResult{}, fmt.Errorf("创建 ZAV 扫描缓存失败（状态码 %d）", code)
+		return ScanResult{}, fmt.Errorf("创建扫描缓存失败（状态码 %d）", code)
 	}
 	defer lib.ScratchFree(scratch)
 
@@ -340,7 +340,7 @@ func (z *ZavEngine) UpdateSignatures(context.Context) (string, error) {
 		z.dbPath = custom
 		return "已热重载本地更新的特征库：" + custom, nil
 	}
-	return "当前内置规则库已就绪（" + zavBuiltInRuleDesc + "）；可将新编译的 main.zavdb 放入 " + zavCacheDir() + " 热重载", nil
+	return "当前基础规则库已就绪；更新包可放置于 " + zavCacheDir() + " 后自动加载", nil
 }
 
 func (z *ZavEngine) ListThreats(context.Context) ([]Threat, error) {
@@ -381,7 +381,7 @@ func ensureZavDB() (string, error) {
 func ensureEmbeddedFile(name string, gzBytes []byte) (string, error) {
 	dir := zavCacheDir()
 	if err := os.MkdirAll(dir, 0o755); err != nil {
-		return "", fmt.Errorf("创建 ZAV 缓存目录失败：%w", err)
+		return "", fmt.Errorf("创建规则库缓存目录失败：%w", err)
 	}
 	sum := sha256.Sum256(gzBytes)
 	tag := hex.EncodeToString(sum[:6])

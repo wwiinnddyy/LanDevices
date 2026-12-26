@@ -8,7 +8,7 @@ func newPlatformEngine() Engine {
 
 func platformEngines() []EngineOption {
 	return []EngineOption{
-		{ID: "zav", Label: "内置 ZAV"},
+		{ID: "zav", Label: "内置引擎"},
 	}
 }
 

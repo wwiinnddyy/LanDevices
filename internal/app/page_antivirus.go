@@ -279,7 +279,7 @@ func (a *App) avCustomScanPanel() {
 				a.StartAVScan(av.ScanCustom, a.avCustomPath.Peek())
 			})
 		})
-		kit.Muted("内置 ZAV 直接在进程内按路径递归扫描（跳过符号链接与 >32MB 文件）；切到 Defender 时调用 MpCmdRun.exe。").Style(s.FontSize(kit.Rem(0.78)))
+		kit.Muted("支持扫描单个文件或整个目录，自动跳过快捷链接与超大文件。").Style(s.FontSize(kit.Rem(0.78)))
 	})
 }
 
