@@ -25,61 +25,16 @@ var (
 	dotBase     = s.Of(s.Size(8, 8), s.NoShrink(true))
 )
 
-func deviceKindIcon(kind string) string {
-	switch kind {
-	case "desktop":
-		return "monitor"
-	case "laptop":
-		return "laptop"
-	case "server":
-		return "server"
-	case "tablet":
-		return "tablet"
-	default:
-		return "monitor"
-	}
-}
-
-func deviceStatusLabel(st DeviceStatus) string {
-	switch st {
-	case StatusOnline:
-		return "在线"
-	case StatusWarning:
-		return "告警"
-	case StatusOffline:
-		return "离线"
-	case StatusLocked:
-		return "已锁屏"
-	default:
-		return string(st)
-	}
-}
-
-func deviceStatusColor(st DeviceStatus) s.Color {
-	switch st {
-	case StatusOnline:
-		return s.Palette.Success
-	case StatusWarning:
-		return s.Palette.Warning
-	case StatusOffline:
-		return s.Palette.TextMuted
-	case StatusLocked:
-		return s.Palette.Accent
-	default:
-		return s.Palette.TextMuted
-	}
-}
-
 func checkStatusLabel(st CheckStatus) string {
 	switch st {
 	case CheckOK:
 		return "正常"
 	case CheckIssue:
-		return "待修复"
+		return "待处理"
 	case CheckScanning:
 		return "检测中"
 	case CheckFixed:
-		return "已修复"
+		return "已处理"
 	default:
 		return string(st)
 	}
@@ -150,36 +105,33 @@ func usageRow(label string, pct func() float64) ui.Element {
 			kit.Muted(label).Style(s.FontSize(kit.Rem(0.8)), flexGrow)
 			kit.Numeric(func() string { return fmt.Sprintf("%.0f%%", pct()) }).Style(s.FontSize(kit.Rem(0.8)), bold)
 		})
-		ui.Box().BaseStyle(colBase).Style(fillW).Children(func() {
-			ratio := func() float64 {
-				v := pct() / 100
-				if v < 0 {
-					return 0
-				}
-				if v > 1 {
-					return 1
-				}
-				return v
+		track := ui.Box().BaseStyle(s.Height(6)).Style(fillW, s.Radius(999), s.Background(s.Palette.SurfaceHover), s.Overflow(s.Clip))
+		fillAnim := ui.AnimateTo(func() float32 {
+			v := pct() / 100
+			if v < 0 {
+				return 0
 			}
-			track := ui.Box().BaseStyle(s.Height(6)).Style(fillW, s.Radius(999), s.Background(s.Palette.SurfaceHover), s.Overflow(s.Clip))
-			fillAnim := ui.AnimateTo(func() float32 { return float32(ratio()) }, ui.Smooth)
-			track.Children(func() {
-				ui.Box().Style(
-					s.Height(s.Fill),
-					s.Width(func() s.Length { return s.Percent(fillAnim.Get() * 100) }),
-					s.Radius(999),
-					s.Background(func() s.Color {
-						v := pct()
-						if v >= 80 {
-							return s.Palette.Danger
-						}
-						if v >= 65 {
-							return s.Palette.Warning
-						}
-						return s.Palette.Accent
-					}),
-				)
-			})
+			if v > 1 {
+				return 1
+			}
+			return float32(v)
+		}, ui.Smooth)
+		track.Children(func() {
+			ui.Box().Style(
+				s.Height(s.Fill),
+				s.Width(func() s.Length { return s.Percent(fillAnim.Get() * 100) }),
+				s.Radius(999),
+				s.Background(func() s.Color {
+					v := pct()
+					if v >= 80 {
+						return s.Palette.Danger
+					}
+					if v >= 65 {
+						return s.Palette.Warning
+					}
+					return s.Palette.Accent
+				}),
+			)
 		})
 	})
 }

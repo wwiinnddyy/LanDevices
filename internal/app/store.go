@@ -1,6 +1,7 @@
 package app
 
 import (
+	"context"
 	"fmt"
 	"slices"
 	"strings"
@@ -9,11 +10,21 @@ import (
 	"github.com/ELY-Open-Source/CrychicUI/sound"
 	"github.com/egoist/mygo"
 	"github.com/egoist/mygo/ui"
+	"github.com/wwiinnddyy/LanDevices/internal/cleaner"
+	"github.com/wwiinnddyy/LanDevices/internal/sysinfo"
 )
 
-// App holds the reactive state and actions for LanDevices.
+// Options lets tests inject a custom cleaner backend or host info collector.
+type Options struct {
+	Cleaner     cleaner.Cleaner
+	CollectInfo func() sysinfo.Info
+}
+
+// App holds the reactive state and actions for the LanDevices desktop client.
 type App struct {
-	ctx *ui.Context
+	ctx         *ui.Context
+	cleaner     cleaner.Cleaner
+	collectInfo func() sysinfo.Info
 
 	// Navigation & notices
 	activePage *ui.Signal[string]
@@ -21,25 +32,31 @@ type App struct {
 	noticeKind *ui.Signal[LogLevel]
 	cancelNote func()
 
-	// Core fleet state
-	devices  *ui.Signal[[]Device]
-	checks   *ui.Signal[[]CheckItem]
-	policies *ui.Signal[[]Policy]
-	patches  *ui.Signal[[]PatchItem]
-	logs     *ui.Signal[[]LogEntry]
-	logSeq   int
+	// Real local device telemetry
+	hostInfo *ui.Signal[sysinfo.Info]
 
-	// Overview scan state
+	// Real cross-platform junk cleaner state
+	cleanItems     *ui.Signal[[]CleanTargetView]
+	cleanSnapshot  *cleaner.ScanSnapshot
+	cleanPhase     *ui.Signal[string] // "idle", "scanning", "scanned", "cleaning", "done"
+	cleanProgress  *ui.Signal[float64]
+	cleanStage     *ui.Signal[string]
+	cleanLastFreed *ui.Signal[int64]
+	cleanLastFiles *ui.Signal[int]
+	cleanLastSkip  *ui.Signal[int]
+	cancelCleanOp  context.CancelFunc
+
+	// Overview health checks, local policies, updates, logs
+	checks       *ui.Signal[[]CheckItem]
+	policies     *ui.Signal[[]Policy]
+	updates      *ui.Signal[[]UpdateItem]
+	logs         *ui.Signal[[]LogEntry]
+	logSeq       int
 	scanning     *ui.Signal[bool]
 	scanProgress *ui.Signal[float64]
 	scanStage    *ui.Signal[string]
 	lastScan     *ui.Signal[string]
 	cancelScan   func()
-
-	// Devices page filters & selection
-	deviceQuery    *ui.Signal[string]
-	deviceFilter   *ui.Signal[string]
-	selectedDevice *ui.Signal[string]
 
 	// Policies dirty flag
 	policiesDirty *ui.Signal[bool]
@@ -48,92 +65,87 @@ type App struct {
 	logQuery  *ui.Signal[string]
 	logFilter *ui.Signal[string]
 
-	// Patch deploy timers
-	cancelPatch map[string]func()
+	// Update timers
+	cancelUpdate map[string]func()
 
-	// Settings
-	themeMode     *ui.Signal[string] // "system", "light", "dark"
+	// Client settings
+	themeMode     *ui.Signal[string]
 	darkIconState *ui.Signal[bool]
 	soundEnabled  *ui.Signal[bool]
 	soundVolume   *ui.Signal[float64]
 	serverURL     *ui.Signal[string]
+	deviceAlias   *ui.Signal[string]
 	heartbeatSec  *ui.Signal[float64]
 	autoScan      *ui.Signal[bool]
 
 	// Derived memos
 	healthScore      *ui.Memo[int]
-	onlineCount      *ui.Memo[int]
-	warningCount     *ui.Memo[int]
-	offlineCount     *ui.Memo[int]
 	issueCount       *ui.Memo[int]
-	pendingPatches   *ui.Memo[int]
+	pendingUpdates   *ui.Memo[int]
 	enabledPolicies  *ui.Memo[int]
-	filteredDevices  *ui.Memo[[]Device]
+	cleanTotalSize   *ui.Memo[int64]
+	cleanTotalFiles  *ui.Memo[int]
+	cleanSelSize     *ui.Memo[int64]
+	cleanSelFiles    *ui.Memo[int]
+	cleanSelCount    *ui.Memo[int]
+	cleanCautionSel  *ui.Memo[bool]
 	filteredLogs     *ui.Memo[[]LogEntry]
-	selectedDevValue *ui.Memo[Device]
 }
 
-// New initializes the LanDevices state store with realistic sample fleet data
-// plus the real local host entry.
+// New initializes the LanDevices client using the real platform cleaner and sysinfo adapters.
 func New() *App {
-	devs := initialDevices()
+	return NewWithOptions(Options{})
+}
+
+// NewWithOptions initializes the LanDevices client with optional injected backends (for testing).
+func NewWithOptions(opts Options) *App {
+	cl := opts.Cleaner
+	if cl == nil {
+		cl = cleaner.New()
+	}
+	collect := opts.CollectInfo
+	if collect == nil {
+		collect = sysinfo.Collect
+	}
+	info := collect()
+
 	a := &App{
+		cleaner:        cl,
+		collectInfo:    collect,
 		activePage:     ui.NewSignal(PageOverview),
 		notice:         ui.NewSignal(""),
 		noticeKind:     ui.NewSignal(LogInfo),
-		devices:        ui.NewSignalFunc(devs, slices.Equal),
-		checks:         ui.NewSignalFunc(initialChecks(), slices.Equal),
+		hostInfo:       ui.NewSignal(info),
+		cleanItems:     ui.NewSignalFunc(initialCleanerItems(cl), slices.Equal),
+		cleanPhase:     ui.NewSignal("idle"),
+		cleanProgress:  ui.NewSignal(0.0),
+		cleanStage:     ui.NewSignal(""),
+		cleanLastFreed: ui.NewSignal(int64(0)),
+		cleanLastFiles: ui.NewSignal(0),
+		cleanLastSkip:  ui.NewSignal(0),
+		checks:         ui.NewSignalFunc(initialChecks(info), slices.Equal),
 		policies:       ui.NewSignalFunc(initialPolicies(), slices.Equal),
-		patches:        ui.NewSignalFunc(initialPatches(), slices.Equal),
-		logs:           ui.NewSignalFunc(initialLogs(), slices.Equal),
-		logSeq:         4,
+		updates:        ui.NewSignalFunc(initialUpdates(), slices.Equal),
+		logs:           ui.NewSignalFunc(initialLogs(info), slices.Equal),
+		logSeq:         1,
 		scanning:       ui.NewSignal(false),
 		scanProgress:   ui.NewSignal(0.0),
 		scanStage:      ui.NewSignal(""),
-		lastScan:       ui.NewSignal("今日 09:05"),
-		deviceQuery:    ui.NewSignal(""),
-		deviceFilter:   ui.NewSignal("全部"),
-		selectedDevice: ui.NewSignal(devs[0].ID),
+		lastScan:       ui.NewSignal("尚未体检"),
 		policiesDirty:  ui.NewSignal(false),
 		logQuery:       ui.NewSignal(""),
 		logFilter:      ui.NewSignal("全部"),
-		cancelPatch:    map[string]func(){},
+		cancelUpdate:   map[string]func(){},
 		themeMode:      ui.NewSignal("跟随系统"),
 		darkIconState:  ui.NewSignal(false),
 		soundEnabled:   ui.NewSignal(true),
 		soundVolume:    ui.NewSignal(70.0),
-		serverURL:      ui.NewSignal("https://console.lanmountain.local"),
-		heartbeatSec:   ui.NewSignal(15.0),
+		serverURL:      ui.NewSignal(""),
+		deviceAlias:    ui.NewSignal(info.Hostname),
+		heartbeatSec:   ui.NewSignal(30.0),
 		autoScan:       ui.NewSignal(true),
 	}
 
-	a.onlineCount = ui.NewMemo(func() int {
-		n := 0
-		for _, d := range a.devices.Get() {
-			if d.Status == StatusOnline || d.Status == StatusLocked {
-				n++
-			}
-		}
-		return n
-	})
-	a.warningCount = ui.NewMemo(func() int {
-		n := 0
-		for _, d := range a.devices.Get() {
-			if d.Status == StatusWarning {
-				n++
-			}
-		}
-		return n
-	})
-	a.offlineCount = ui.NewMemo(func() int {
-		n := 0
-		for _, d := range a.devices.Get() {
-			if d.Status == StatusOffline {
-				n++
-			}
-		}
-		return n
-	})
 	a.issueCount = ui.NewMemo(func() int {
 		n := 0
 		for _, c := range a.checks.Get() {
@@ -143,10 +155,10 @@ func New() *App {
 		}
 		return n
 	})
-	a.pendingPatches = ui.NewMemo(func() int {
+	a.pendingUpdates = ui.NewMemo(func() int {
 		n := 0
-		for _, p := range a.patches.Get() {
-			if p.State != PatchDone {
+		for _, u := range a.updates.Get() {
+			if u.State != UpdateInstalled {
 				n++
 			}
 		}
@@ -181,35 +193,55 @@ func New() *App {
 		}
 		return score
 	})
-	a.filteredDevices = ui.NewMemoFunc(func() []Device {
-		q := strings.ToLower(strings.TrimSpace(a.deviceQuery.Get()))
-		filter := a.deviceFilter.Get()
-		var out []Device
-		for _, d := range a.devices.Get() {
-			switch filter {
-			case "在线":
-				if d.Status != StatusOnline && d.Status != StatusLocked {
-					continue
-				}
-			case "告警":
-				if d.Status != StatusWarning {
-					continue
-				}
-			case "离线":
-				if d.Status != StatusOffline {
-					continue
-				}
-			}
-			if q != "" {
-				hay := strings.ToLower(d.Name + " " + d.IP + " " + d.Group + " " + d.Owner + " " + d.OS)
-				if !strings.Contains(hay, q) {
-					continue
-				}
-			}
-			out = append(out, d)
+	a.cleanTotalSize = ui.NewMemo(func() int64 {
+		var s int64
+		for _, it := range a.cleanItems.Get() {
+			s += it.Size
 		}
-		return out
-	}, slices.Equal)
+		return s
+	})
+	a.cleanTotalFiles = ui.NewMemo(func() int {
+		var n int
+		for _, it := range a.cleanItems.Get() {
+			n += it.Files
+		}
+		return n
+	})
+	a.cleanSelSize = ui.NewMemo(func() int64 {
+		var s int64
+		for _, it := range a.cleanItems.Get() {
+			if it.Selected {
+				s += it.Size
+			}
+		}
+		return s
+	})
+	a.cleanSelFiles = ui.NewMemo(func() int {
+		var n int
+		for _, it := range a.cleanItems.Get() {
+			if it.Selected {
+				n += it.Files
+			}
+		}
+		return n
+	})
+	a.cleanSelCount = ui.NewMemo(func() int {
+		var n int
+		for _, it := range a.cleanItems.Get() {
+			if it.Selected {
+				n++
+			}
+		}
+		return n
+	})
+	a.cleanCautionSel = ui.NewMemo(func() bool {
+		for _, it := range a.cleanItems.Get() {
+			if it.Selected && it.Risk == cleaner.RiskCaution && (it.Files > 0 || it.Size > 0) {
+				return true
+			}
+		}
+		return false
+	})
 	a.filteredLogs = ui.NewMemoFunc(func() []LogEntry {
 		q := strings.ToLower(strings.TrimSpace(a.logQuery.Get()))
 		filter := a.logFilter.Get()
@@ -228,23 +260,18 @@ func New() *App {
 		}
 		return out
 	}, slices.Equal)
-	a.selectedDevValue = ui.NewMemo(func() Device {
-		id := a.selectedDevice.Get()
-		all := a.devices.Get()
-		for _, d := range all {
-			if d.ID == id {
-				return d
-			}
-		}
-		if len(all) > 0 {
-			return all[0]
-		}
-		return Device{}
-	})
 
 	sound.SetEnabled(true)
 	sound.SetVolume(0.7)
 	return a
+}
+
+func (a *App) post(fn func()) {
+	if a.ctx != nil {
+		a.ctx.Post(fn)
+		return
+	}
+	fn()
 }
 
 func (a *App) showNotice(kind LogLevel, msg string) {
@@ -255,7 +282,7 @@ func (a *App) showNotice(kind LogLevel, msg string) {
 	a.noticeKind.Set(kind)
 	a.notice.Set(msg)
 	if a.ctx != nil {
-		a.cancelNote = a.ctx.After(3500*time.Millisecond, func() {
+		a.cancelNote = a.ctx.After(4*time.Second, func() {
 			a.notice.Set("")
 		})
 	}
@@ -263,15 +290,9 @@ func (a *App) showNotice(kind LogLevel, msg string) {
 
 func (a *App) appendLog(category string, level LogLevel, target, msg string) {
 	a.logSeq++
-	now := "刚刚"
-	if a.ctx == nil {
-		now = time.Now().Format("15:04:05")
-	} else {
-		now = time.Now().Format("15:04:05")
-	}
 	entry := LogEntry{
 		ID:       fmt.Sprintf("log-%d", a.logSeq),
-		Time:     now,
+		Time:     time.Now().Format("15:04:05"),
 		Category: category,
 		Level:    level,
 		Target:   target,
@@ -281,10 +302,256 @@ func (a *App) appendLog(category string, level LogLevel, target, msg string) {
 	next := make([]LogEntry, 0, len(cur)+1)
 	next = append(next, entry)
 	next = append(next, cur...)
-	if len(next) > 100 {
-		next = next[:100]
+	if len(next) > 120 {
+		next = next[:120]
 	}
 	a.logs.Set(next)
+}
+
+// RefreshHostInfo re-reads real local hardware & OS metrics.
+func (a *App) RefreshHostInfo() {
+	info := a.collectInfo()
+	a.hostInfo.Set(info)
+	a.appendLog("系统", LogInfo, info.Hostname, "已刷新本机硬件与存储空间信息")
+	a.showNotice(LogInfo, "已刷新本机信息")
+}
+
+// StartJunkScan runs the real cross-platform cleaner scan in a background goroutine.
+func (a *App) StartJunkScan() {
+	phase := a.cleanPhase.Peek()
+	if phase == "scanning" || phase == "cleaning" {
+		a.StopJunkOp()
+		return
+	}
+	a.activePage.Set(PageCleaner)
+
+	prevSelected := make(map[string]bool)
+	for _, it := range a.cleanItems.Peek() {
+		prevSelected[it.TargetID] = it.Selected
+	}
+
+	ctx, cancel := context.WithCancel(context.Background())
+	a.cancelCleanOp = cancel
+	a.cleanPhase.Set("scanning")
+	a.cleanProgress.Set(0.05)
+	a.cleanStage.Set("正在初始化本机扫描…")
+	a.cleanLastFreed.Set(0)
+	a.cleanLastFiles.Set(0)
+	a.cleanLastSkip.Set(0)
+
+	go func() {
+		snap, err := a.cleaner.Scan(ctx, func(p cleaner.Progress) {
+			a.post(func() {
+				if a.cleanPhase.Peek() != "scanning" {
+					return
+				}
+				ratio := 0.05
+				if p.Total > 0 {
+					ratio = float64(p.Current) / float64(p.Total)
+				}
+				a.cleanProgress.Set(ratio)
+				a.cleanStage.Set(p.Stage)
+			})
+		})
+		a.post(func() {
+			a.cancelCleanOp = nil
+			if err != nil {
+				a.cleanPhase.Set("idle")
+				a.cleanStage.Set("扫描已取消")
+				a.showNotice(LogInfo, "已取消垃圾扫描")
+				return
+			}
+			a.cleanSnapshot = snap
+			views := make([]CleanTargetView, 0, len(snap.Targets))
+			for _, tr := range snap.Targets {
+				sel, ok := prevSelected[tr.TargetID]
+				if !ok {
+					sel = tr.DefaultSelected
+				}
+				views = append(views, CleanTargetView{
+					TargetID:        tr.TargetID,
+					Name:            tr.Name,
+					Description:     tr.Description,
+					Icon:            tr.Icon,
+					Risk:            tr.Risk,
+					DefaultSelected: tr.DefaultSelected,
+					PathSummary:     tr.PathSummary,
+					Files:           tr.Files,
+					Size:            tr.Size,
+					Locked:          tr.Locked,
+					Error:           tr.Error,
+					Special:         tr.Special,
+					Selected:        sel,
+				})
+			}
+			a.cleanItems.Set(views)
+			a.cleanProgress.Set(1)
+			a.cleanPhase.Set("scanned")
+			a.cleanStage.Set("扫描完成")
+			msg := fmt.Sprintf("扫描完成：共发现 %d 个可清理文件（%s）", snap.TotalFiles, cleaner.FormatBytes(snap.TotalSize))
+			a.appendLog("清理", LogInfo, a.hostInfo.Peek().Hostname, msg)
+			a.showNotice(LogInfo, msg)
+		})
+	}()
+}
+
+// StartJunkClean safely deletes files for the currently selected targets on a background goroutine.
+func (a *App) StartJunkClean() {
+	if a.cleanPhase.Peek() == "scanning" || a.cleanPhase.Peek() == "cleaning" {
+		return
+	}
+	if a.cleanSnapshot == nil {
+		a.showNotice(LogWarn, "请先执行扫描，再清理选中的垃圾项")
+		return
+	}
+	selected := make(map[string]bool)
+	anySelected := false
+	for _, it := range a.cleanItems.Peek() {
+		if it.Selected && (it.Files > 0 || it.Size > 0) {
+			selected[it.TargetID] = true
+			anySelected = true
+		}
+	}
+	if !anySelected {
+		a.showNotice(LogWarn, "当前没有选中的可清理项")
+		return
+	}
+
+	ctx, cancel := context.WithCancel(context.Background())
+	a.cancelCleanOp = cancel
+	a.cleanPhase.Set("cleaning")
+	a.cleanProgress.Set(0.05)
+	a.cleanStage.Set("正在安全清理选中项…")
+
+	snap := a.cleanSnapshot
+	go func() {
+		report, err := a.cleaner.Clean(ctx, snap, selected, func(p cleaner.Progress) {
+			a.post(func() {
+				if a.cleanPhase.Peek() != "cleaning" {
+					return
+				}
+				ratio := 0.05
+				if p.Total > 0 {
+					ratio = float64(p.Current) / float64(p.Total)
+				}
+				a.cleanProgress.Set(ratio)
+				a.cleanStage.Set(p.Stage)
+			})
+		})
+		info := a.collectInfo()
+		a.post(func() {
+			a.cancelCleanOp = nil
+			a.hostInfo.Set(info)
+
+			byID := make(map[string]cleaner.CleanItemResult, len(report.Results))
+			for _, r := range report.Results {
+				byID[r.TargetID] = r
+			}
+			cur := slices.Clone(a.cleanItems.Peek())
+			for i := range cur {
+				r, ok := byID[cur[i].TargetID]
+				if !ok {
+					continue
+				}
+				cur[i].Cleaned = true
+				cur[i].DeletedFiles = r.DeletedFiles
+				cur[i].FreedBytes = r.FreedBytes
+				cur[i].SkippedFiles = r.SkippedFiles
+				cur[i].FailedFiles = r.FailedFiles
+				cur[i].CleanError = r.Error
+				// Subtract cleaned entries from displayed remaining estimate.
+				if r.Error == "" {
+					remFiles := cur[i].Files - r.DeletedFiles
+					if remFiles < 0 {
+						remFiles = 0
+					}
+					remSize := cur[i].Size - r.FreedBytes
+					if remSize < 0 {
+						remSize = 0
+					}
+					cur[i].Files = remFiles
+					cur[i].Size = remSize
+				}
+			}
+			a.cleanItems.Set(cur)
+			a.cleanSnapshot = nil
+			a.cleanProgress.Set(1)
+			a.cleanPhase.Set("done")
+			a.cleanLastFreed.Set(report.FreedBytes)
+			a.cleanLastFiles.Set(report.DeletedFiles)
+			a.cleanLastSkip.Set(report.SkippedFiles + report.FailedFiles)
+			a.cleanStage.Set("清理完成")
+
+			// Mark overview junk check resolved when something was cleaned.
+			if report.DeletedFiles > 0 {
+				a.markCheckFixed("chk-junk", fmt.Sprintf("最近一次清理释放 %s（删除 %d 个文件）", cleaner.FormatBytes(report.FreedBytes), report.DeletedFiles))
+			}
+
+			var msg string
+			if err != nil {
+				msg = fmt.Sprintf("清理已中止：已释放 %s（删除 %d 个文件，跳过 %d 个）",
+					cleaner.FormatBytes(report.FreedBytes), report.DeletedFiles, report.SkippedFiles)
+				a.showNotice(LogWarn, msg)
+				a.appendLog("清理", LogWarn, info.Hostname, msg)
+				return
+			}
+			msg = fmt.Sprintf("清理完成：释放 %s，删除 %d 个文件，跳过 %d 个占用/无权限文件",
+				cleaner.FormatBytes(report.FreedBytes), report.DeletedFiles, report.SkippedFiles+report.FailedFiles)
+			a.showNotice(LogOK, msg)
+			a.appendLog("清理", LogOK, info.Hostname, msg)
+		})
+	}()
+}
+
+// StopJunkOp cancels an in-flight scan or clean operation.
+func (a *App) StopJunkOp() {
+	if a.cancelCleanOp != nil {
+		a.cancelCleanOp()
+		a.cancelCleanOp = nil
+	}
+}
+
+func (a *App) ToggleCleanTarget(id string, selected bool) {
+	cur := slices.Clone(a.cleanItems.Peek())
+	changed := false
+	for i := range cur {
+		if cur[i].TargetID == id && cur[i].Selected != selected {
+			cur[i].Selected = selected
+			changed = true
+			break
+		}
+	}
+	if changed {
+		a.cleanItems.Set(cur)
+	}
+}
+
+func (a *App) SelectCleanPreset(preset string) {
+	cur := slices.Clone(a.cleanItems.Peek())
+	for i := range cur {
+		switch preset {
+		case "safe":
+			cur[i].Selected = cur[i].DefaultSelected
+		case "all":
+			cur[i].Selected = true
+		case "none":
+			cur[i].Selected = false
+		}
+	}
+	a.cleanItems.Set(cur)
+}
+
+func (a *App) markCheckFixed(id, detail string) {
+	cur := slices.Clone(a.checks.Peek())
+	for i := range cur {
+		if cur[i].ID == id {
+			cur[i].Status = CheckFixed
+			cur[i].Detail = detail
+			cur[i].FixLabel = "已处理"
+			a.checks.Set(cur)
+			return
+		}
+	}
 }
 
 func (a *App) StartScan() {
@@ -293,14 +560,10 @@ func (a *App) StartScan() {
 		return
 	}
 	a.activePage.Set(PageOverview)
-	list := slices.Clone(a.checks.Peek())
-	if len(list) == 0 {
-		return
-	}
 	a.scanning.Set(true)
 	a.scanProgress.Set(0)
-	a.scanStage.Set("正在初始化体检任务…")
-	a.appendLog("安全", LogInfo, "全网终端", "发起一键安全体检")
+	a.scanStage.Set("正在准备本机体检…")
+	a.appendLog("安全", LogInfo, a.hostInfo.Peek().Hostname, "发起本机安全体检")
 
 	idx := 0
 	var step func()
@@ -312,13 +575,10 @@ func (a *App) StartScan() {
 		if idx > 0 && idx-1 < len(cur) {
 			prev := cur[idx-1]
 			if prev.Status == CheckScanning {
-				if prev.ID == "chk-firewall" || prev.ID == "chk-patch" || prev.ID == "chk-disk" {
-					// Preserve already fixed state.
-					if prev.FixLabel == "已处理" {
-						prev.Status = CheckFixed
-					} else {
-						prev.Status = CheckIssue
-					}
+				if prev.FixLabel == "已处理" {
+					prev.Status = CheckFixed
+				} else if prev.ID == "chk-junk" || prev.ID == "chk-update" {
+					prev.Status = CheckIssue
 				} else {
 					prev.Status = CheckOK
 				}
@@ -338,27 +598,23 @@ func (a *App) StartScan() {
 				}
 			}
 			if issues == 0 {
-				a.showNotice(LogOK, "体检完成：全部安全检查项均处于正常状态")
-				a.appendLog("安全", LogOK, "全网终端", "安全体检完成，未发现风险项")
+				a.showNotice(LogOK, "本机体检完成：未发现待处理项")
+				a.appendLog("安全", LogOK, a.hostInfo.Peek().Hostname, "本机体检完成，状态良好")
 			} else {
-				msg := fmt.Sprintf("体检完成：发现 %d 项待处理风险，建议一键修复", issues)
+				msg := fmt.Sprintf("本机体检完成：发现 %d 项建议处理项目", issues)
 				a.showNotice(LogWarn, msg)
-				a.appendLog("安全", LogWarn, "全网终端", msg)
+				a.appendLog("安全", LogWarn, a.hostInfo.Peek().Hostname, msg)
 			}
 			a.cancelScan = nil
 			return
 		}
-		if cur[idx].Status == CheckFixed {
-			cur[idx].FixLabel = "已处理"
-		}
 		cur[idx].Status = CheckScanning
-		stage := "正在检查：" + cur[idx].Title
 		a.checks.Set(cur)
-		a.scanStage.Set(stage)
+		a.scanStage.Set("正在检查：" + cur[idx].Title)
 		a.scanProgress.Set(float64(idx+1) / float64(len(cur)+1))
 		idx++
 		if a.ctx != nil {
-			a.cancelScan = a.ctx.After(220*time.Millisecond, step)
+			a.cancelScan = a.ctx.After(200*time.Millisecond, step)
 		}
 	}
 	step()
@@ -373,12 +629,10 @@ func (a *App) StopScan() {
 	cur := slices.Clone(a.checks.Peek())
 	for i := range cur {
 		if cur[i].Status == CheckScanning {
-			if cur[i].ID == "chk-firewall" || cur[i].ID == "chk-patch" || cur[i].ID == "chk-disk" {
-				if cur[i].FixLabel == "已处理" {
-					cur[i].Status = CheckFixed
-				} else {
-					cur[i].Status = CheckIssue
-				}
+			if cur[i].FixLabel == "已处理" {
+				cur[i].Status = CheckFixed
+			} else if cur[i].ID == "chk-junk" || cur[i].ID == "chk-update" {
+				cur[i].Status = CheckIssue
 			} else {
 				cur[i].Status = CheckOK
 			}
@@ -386,180 +640,29 @@ func (a *App) StopScan() {
 	}
 	a.checks.Set(cur)
 	a.scanStage.Set("体检已停止")
-	a.showNotice(LogInfo, "已停止本次安全体检")
+	a.showNotice(LogInfo, "已停止本次本机体检")
 }
 
-func (a *App) FixCheck(id string) {
-	cur := slices.Clone(a.checks.Peek())
-	var fixedTitle string
-	for i := range cur {
-		if cur[i].ID == id && cur[i].Status == CheckIssue {
-			cur[i].Status = CheckFixed
-			cur[i].Detail = "已完成自动修复与策略复核（本地模拟）"
-			cur[i].FixLabel = "已处理"
-			fixedTitle = cur[i].Title
-			break
-		}
-	}
-	if fixedTitle == "" {
-		return
-	}
-	a.checks.Set(cur)
-	a.syncDevicesAfterFix(id)
-	a.appendLog("安全", LogOK, "全网终端", "已修复风险项："+fixedTitle)
-	a.showNotice(LogOK, "已修复："+fixedTitle)
-}
-
-func (a *App) FixAllChecks() {
-	cur := slices.Clone(a.checks.Peek())
-	count := 0
-	for i := range cur {
-		if cur[i].Status == CheckIssue {
-			cur[i].Status = CheckFixed
-			cur[i].Detail = "已完成自动修复与策略复核（本地模拟）"
-			cur[i].FixLabel = "已处理"
-			a.syncDevicesAfterFix(cur[i].ID)
-			count++
-		}
-	}
-	if count == 0 {
-		return
-	}
-	a.checks.Set(cur)
-	msg := fmt.Sprintf("已批量修复 %d 项安全风险", count)
-	a.appendLog("安全", LogOK, "全网终端", msg)
-	a.showNotice(LogOK, msg)
-}
-
-func (a *App) syncDevicesAfterFix(checkID string) {
-	devs := slices.Clone(a.devices.Peek())
-	changed := false
-	for i := range devs {
-		if checkID == "chk-firewall" && devs[i].ID == "dev-dev02" && devs[i].Status == StatusWarning {
-			devs[i].Status = StatusOnline
-			devs[i].AlertNote = ""
-			changed = true
-		}
-		if checkID == "chk-disk" && devs[i].ID == "dev-a301" {
-			devs[i].Disk = 58
-			if devs[i].Pending == 0 && devs[i].Status == StatusWarning {
-				devs[i].Status = StatusOnline
-				devs[i].AlertNote = ""
-			}
-			changed = true
-		}
-		if checkID == "chk-patch" && devs[i].Pending > 0 {
-			devs[i].Pending = 0
-			if devs[i].ID == "dev-a301" && devs[i].Disk < 80 {
-				devs[i].Status = StatusOnline
-				devs[i].AlertNote = ""
-			}
-			changed = true
-		}
-	}
-	if changed {
-		a.devices.Set(devs)
-	}
-}
-
-func (a *App) DeviceAction(id, action string) {
-	devs := slices.Clone(a.devices.Peek())
-	var dev Device
-	idx := -1
-	for i := range devs {
-		if devs[i].ID == id {
-			dev = devs[i]
-			idx = i
-			break
-		}
-	}
-	if idx < 0 {
-		return
-	}
+func (a *App) RunCheckAction(action string) {
 	switch action {
-	case "scan":
-		if dev.Status == StatusOffline {
-			a.showNotice(LogWarn, dev.Name+" 当前离线，无法立即体检")
-			return
-		}
-		dev.Heartbeat = "刚刚"
-		a.appendLog("设备", LogOK, dev.Name, "完成单机快速体检，状态已刷新")
-		a.showNotice(LogOK, "已完成 "+dev.Name+" 快速体检")
-	case "lock":
-		if dev.Status == StatusOffline {
-			a.showNotice(LogWarn, dev.Name+" 当前离线，锁屏指令无法送达")
-			return
-		}
-		if dev.Status == StatusLocked {
-			dev.Status = StatusOnline
-			dev.Heartbeat = "刚刚"
-			a.appendLog("设备", LogInfo, dev.Name, "已下发解除锁屏指令")
-			a.showNotice(LogInfo, "已解除 "+dev.Name+" 锁屏")
-		} else {
-			dev.Status = StatusLocked
-			dev.Heartbeat = "刚刚"
-			a.appendLog("设备", LogWarn, dev.Name, "已下发远程锁屏指令")
-			a.showNotice(LogWarn, "已锁定 "+dev.Name+" 屏幕")
-		}
-	case "patch":
-		if dev.Status == StatusOffline {
-			a.showNotice(LogWarn, dev.Name+" 当前离线，补丁将在上线后推送")
-			return
-		}
-		dev.Pending = 0
-		dev.Heartbeat = "刚刚"
-		if dev.Status == StatusWarning && dev.ID == "dev-a301" {
-			dev.Status = StatusOnline
-			dev.AlertNote = ""
-		}
-		a.appendLog("补丁", LogOK, dev.Name, "已推送并完成终端待装补丁更新")
-		a.showNotice(LogOK, "已向 "+dev.Name+" 推送待装补丁")
-	case "copy_ip":
-		if a.ctx != nil {
-			a.ctx.WriteClipboard(dev.IP)
-		}
-		a.showNotice(LogInfo, "已复制 IP 地址："+dev.IP)
-		return
-	case "reboot":
-		if dev.Status == StatusOffline {
-			a.showNotice(LogWarn, dev.Name+" 当前离线，无法下发重启指令")
-			return
-		}
-		dev.CPU = 12
-		dev.Memory = 28
-		dev.Heartbeat = "刚刚"
-		a.appendLog("设备", LogWarn, dev.Name, "已下发计划重启指令（本地模拟）")
-		a.showNotice(LogWarn, "已向 "+dev.Name+" 下发重启指令")
+	case "goto_cleaner":
+		a.activePage.Set(PageCleaner)
+	case "goto_updates":
+		a.activePage.Set(PageUpdates)
+	case "goto_policies":
+		a.activePage.Set(PagePolicies)
 	}
-	devs[idx] = dev
-	a.devices.Set(devs)
-}
-
-func (a *App) RefreshDevices() {
-	devs := slices.Clone(a.devices.Peek())
-	for i := range devs {
-		if devs[i].Status != StatusOffline {
-			devs[i].Heartbeat = "刚刚"
-		}
-	}
-	a.devices.Set(devs)
-	a.appendLog("设备", LogInfo, "全网终端", "已刷新设备在线心跳状态")
-	a.showNotice(LogInfo, "已刷新终端集群心跳状态")
 }
 
 func (a *App) TogglePolicy(id string, enabled bool) {
 	cur := slices.Clone(a.policies.Peek())
-	changed := false
 	for i := range cur {
 		if cur[i].ID == id && cur[i].Enabled != enabled {
 			cur[i].Enabled = enabled
-			changed = true
-			break
+			a.policies.Set(cur)
+			a.policiesDirty.Set(true)
+			return
 		}
-	}
-	if changed {
-		a.policies.Set(cur)
-		a.policiesDirty.Set(true)
 	}
 }
 
@@ -570,20 +673,20 @@ func (a *App) EnableAllPolicies() {
 	}
 	a.policies.Set(cur)
 	a.policiesDirty.Set(true)
-	a.showNotice(LogInfo, "已启用全部防护策略，请点击“保存并下发”生效")
+	a.showNotice(LogInfo, "已开启全部本地防护项，请点击“保存配置”生效")
 }
 
-func (a *App) DeployPolicies() {
+func (a *App) SavePolicies() {
 	a.policiesDirty.Set(false)
 	n := a.enabledPolicies.Peek()
 	total := len(a.policies.Peek())
-	msg := fmt.Sprintf("防护策略已保存并下发（%d/%d 项启用）", n, total)
-	a.appendLog("策略", LogOK, "全网终端", msg)
+	msg := fmt.Sprintf("本地防护配置已保存（%d/%d 项启用）", n, total)
+	a.appendLog("防护", LogOK, a.hostInfo.Peek().Hostname, msg)
 	a.showNotice(LogOK, msg)
 }
 
-func (a *App) DeployPatch(id string) {
-	cur := slices.Clone(a.patches.Peek())
+func (a *App) InstallUpdate(id string) {
+	cur := slices.Clone(a.updates.Peek())
 	idx := -1
 	for i := range cur {
 		if cur[i].ID == id {
@@ -591,18 +694,17 @@ func (a *App) DeployPatch(id string) {
 			break
 		}
 	}
-	if idx < 0 || cur[idx].State != PatchPending {
+	if idx < 0 || cur[idx].State != UpdateAvailable {
 		return
 	}
-	cur[idx].State = PatchDeploying
-	cur[idx].Progress = 0.2
+	cur[idx].State = UpdateInstalling
+	cur[idx].Progress = 0.25
 	name := cur[idx].Name
-	a.patches.Set(cur)
-	a.appendLog("补丁", LogInfo, "受影响终端", "开始分发补丁："+name)
+	a.updates.Set(cur)
 
 	var tick func(float64)
 	tick = func(next float64) {
-		items := slices.Clone(a.patches.Peek())
+		items := slices.Clone(a.updates.Peek())
 		pos := -1
 		for i := range items {
 			if items[i].ID == id {
@@ -615,37 +717,39 @@ func (a *App) DeployPatch(id string) {
 		}
 		if next >= 1 {
 			items[pos].Progress = 1
-			items[pos].State = PatchDone
-			items[pos].Affected = 0
-			a.patches.Set(items)
-			delete(a.cancelPatch, id)
-			a.appendLog("补丁", LogOK, "全网终端", "补丁分发完成："+name)
-			a.showNotice(LogOK, "补丁已分发完成："+name)
+			items[pos].State = UpdateInstalled
+			a.updates.Set(items)
+			delete(a.cancelUpdate, id)
+			a.appendLog("更新", LogOK, a.hostInfo.Peek().Hostname, "已完成更新（模拟）："+name)
+			a.showNotice(LogOK, "更新已完成（模拟）："+name)
+			if a.pendingUpdates.Peek() == 0 {
+				a.markCheckFixed("chk-update", "本地示例更新已全部完成")
+			}
 			return
 		}
 		items[pos].Progress = next
-		a.patches.Set(items)
+		a.updates.Set(items)
 		if a.ctx != nil {
-			a.cancelPatch[id] = a.ctx.After(200*time.Millisecond, func() { tick(next + 0.28) })
+			a.cancelUpdate[id] = a.ctx.After(180*time.Millisecond, func() { tick(next + 0.3) })
 		}
 	}
 	if a.ctx != nil {
-		a.cancelPatch[id] = a.ctx.After(200*time.Millisecond, func() { tick(0.5) })
+		a.cancelUpdate[id] = a.ctx.After(180*time.Millisecond, func() { tick(0.55) })
 	} else {
 		tick(1)
 	}
 }
 
-func (a *App) DeployAllPatches() {
+func (a *App) InstallAllUpdates() {
 	started := 0
-	for _, p := range a.patches.Peek() {
-		if p.State == PatchPending {
-			a.DeployPatch(p.ID)
+	for _, u := range a.updates.Peek() {
+		if u.State == UpdateAvailable {
+			a.InstallUpdate(u.ID)
 			started++
 		}
 	}
 	if started > 0 {
-		a.showNotice(LogInfo, fmt.Sprintf("正在批量分发 %d 项待安装补丁", started))
+		a.showNotice(LogInfo, fmt.Sprintf("正在模拟安装 %d 项更新", started))
 	}
 }
 

@@ -6,11 +6,13 @@ import (
 
 	"github.com/ELY-Open-Source/CrychicUI/button"
 	"github.com/ELY-Open-Source/CrychicUI/dashboard"
+	"github.com/ELY-Open-Source/CrychicUI/display"
 	"github.com/ELY-Open-Source/CrychicUI/feedback"
 	"github.com/ELY-Open-Source/CrychicUI/icon"
 	"github.com/ELY-Open-Source/CrychicUI/kit"
 	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
+	"github.com/wwiinnddyy/LanDevices/internal/cleaner"
 )
 
 func (a *App) overviewPage() {
@@ -21,8 +23,8 @@ func (a *App) overviewPage() {
 			ui.Column().BaseStyle(colBase, s.Gap(16)).Style(s.Grow(3), s.MinWidth(0)).Children(func() {
 				a.overviewChecksCard()
 			})
-			ui.Column().BaseStyle(colBase, s.Gap(16)).Style(s.Grow(2), s.MinWidth(280)).Children(func() {
-				a.overviewDeviceShare()
+			ui.Column().BaseStyle(colBase, s.Gap(16)).Style(s.Grow(2), s.MinWidth(290)).Children(func() {
+				a.overviewLocalCard()
 				a.overviewRecentLogs()
 			})
 		})
@@ -33,16 +35,16 @@ func (a *App) overviewHero() {
 	kit.Card().BaseStyle(s.Direction(s.Horizontal), s.Align(s.Center), s.Gap(20), s.Padding(20)).Style(fillW).Children(func() {
 		ui.Box().BaseStyle(s.Width(272)).Style(noShrink).Children(func() {
 			dashboard.HealthRing(func() float64 { return float64(a.healthScore.Get()) }, dashboard.HealthRingOptions{
-				Label: "集群健康评分",
+				Label: "本机健康评分",
 				Good:  "状态良好",
-				Fair:  "需要关注",
+				Fair:  "建议优化",
 				Poor:  "存在风险",
 				Note: func() string {
 					if a.scanning.Get() {
 						return a.scanStage.Get()
 					}
 					if n := a.issueCount.Get(); n > 0 {
-						return fmt.Sprintf("发现 %d 项待修复风险", n)
+						return fmt.Sprintf("发现 %d 项可优化项目", n)
 					}
 					return "上次体检：" + a.lastScan.Get()
 				},
@@ -52,23 +54,23 @@ func (a *App) overviewHero() {
 		ui.Column().BaseStyle(colBase, s.Gap(10)).Style(flexGrow).Children(func() {
 			ui.Text(func() string {
 				if a.scanning.Get() {
-					return "正在全面体检终端安全…"
+					return "正在体检本机安全与空间…"
 				}
 				if a.issueCount.Get() > 0 {
-					return "发现待处理风险，建议立即优化"
+					return "建议清理垃圾并检查待处理项"
 				}
-				return "终端集群安全受控，防护已就绪"
+				return "当前设备状态良好，防护已就绪"
 			}).Style(bold, s.FontSize(kit.Rem(1.3)))
 
 			kit.Muted(func() string {
-				total := len(a.devices.Get())
-				return fmt.Sprintf("当前受控 %d 台终端 · 在线 %d · 告警 %d · 离线 %d（本地模拟演示集群）",
-					total, a.onlineCount.Get(), a.warningCount.Get(), a.offlineCount.Get())
+				info := a.hostInfo.Get()
+				return fmt.Sprintf("设备：%s · %s · %d 核心（未接入集控服务端）",
+					info.Hostname, info.PlatformName, info.CPUCount)
 			}).Style(s.FontSize(kit.Rem(0.88)))
 
 			ui.Show(a.scanning.Get, func() {
 				ui.Column().BaseStyle(colBase, s.Gap(6)).Style(fillW, s.MaxWidth(460)).Children(func() {
-					feedback.ProgressBar("安全体检进度", a.scanProgress.Get)
+					feedback.ProgressBar("本机安全体检进度", a.scanProgress.Get)
 					kit.Muted(a.scanStage.Get).Style(s.FontSize(kit.Rem(0.8)))
 				})
 			})
@@ -80,11 +82,11 @@ func (a *App) overviewHero() {
 					}
 					return "一键体检"
 				}, a.StartScan)
-				ui.Show(func() bool { return !a.scanning.Get() && a.issueCount.Get() > 0 }, func() {
-					button.Soft("一键修复全部", a.FixAllChecks)
+				button.Soft("垃圾清理", func() {
+					a.activePage.Set(PageCleaner)
 				})
-				button.Outline("查看设备终端", func() {
-					a.activePage.Set(PageDevices)
+				button.Outline("本机信息", func() {
+					a.activePage.Set(PageDevice)
 				})
 			})
 		})
@@ -93,49 +95,68 @@ func (a *App) overviewHero() {
 
 func (a *App) overviewKPIs() {
 	ui.Box().BaseStyle(rowBase, s.Gap(14)).Style(fillW).Children(func() {
-		kpiCard("monitor", "在线终端", func() string {
-			return fmt.Sprintf("%d/%d", a.onlineCount.Get(), len(a.devices.Get()))
-		}, func() string {
-			return fmt.Sprintf("%d 台离线等待心跳", a.offlineCount.Get())
-		}, s.Palette.Success)
-
-		kpiCard("shield-alert", "风险告警", func() string {
-			return fmt.Sprintf("%d", a.warningCount.Get())
-		}, func() string {
-			if n := a.issueCount.Get(); n > 0 {
-				return fmt.Sprintf("%d 项体检项待处理", n)
+		kpiCard("trash-2", "已发现垃圾", func() string {
+			if a.cleanPhase.Get() == "idle" {
+				return "待扫描"
 			}
-			return "所有基线均已达标"
-		}, s.Palette.Warning)
-
-		kpiCard("package", "待装补丁", func() string {
-			return fmt.Sprintf("%d", a.pendingPatches.Get())
+			return cleaner.FormatBytes(a.cleanTotalSize.Get())
 		}, func() string {
-			if a.pendingPatches.Get() > 0 {
-				return "建议维护窗口集中推送"
+			if freed := a.cleanLastFreed.Get(); freed > 0 {
+				return "上次已释放 " + cleaner.FormatBytes(freed)
 			}
-			return "终端补丁已是最新"
+			return fmt.Sprintf("当前 %d 个待扫/已扫项", len(a.cleanItems.Get()))
 		}, s.Palette.Accent)
 
-		kpiCard("sliders-horizontal", "策略启用", func() string {
+		kpiCard("hard-drive", "系统盘占用", func() string {
+			info := a.hostInfo.Get()
+			if info.TotalDisk == 0 {
+				return "—"
+			}
+			return fmt.Sprintf("%.0f%%", info.UsedDiskPct)
+		}, func() string {
+			info := a.hostInfo.Get()
+			if info.TotalDisk == 0 {
+				return "暂不可用"
+			}
+			return "可用 " + cleaner.FormatBytes(int64(info.FreeDisk))
+		}, s.Palette.Warning)
+
+		kpiCard("cpu", "内存占用", func() string {
+			info := a.hostInfo.Get()
+			if info.TotalMem == 0 {
+				return "—"
+			}
+			if info.FreeMem == 0 {
+				return cleaner.FormatBytes(int64(info.TotalMem))
+			}
+			return fmt.Sprintf("%.0f%%", info.UsedMemPct)
+		}, func() string {
+			info := a.hostInfo.Get()
+			if info.TotalMem == 0 {
+				return "暂不可用"
+			}
+			return "总计 " + cleaner.FormatBytes(int64(info.TotalMem))
+		}, s.Palette.Success)
+
+		kpiCard("sliders-horizontal", "防护开关", func() string {
 			return fmt.Sprintf("%d/%d", a.enabledPolicies.Get(), len(a.policies.Get()))
 		}, func() string {
 			if a.policiesDirty.Get() {
-				return "有未下发的策略变更"
+				return "有未保存的本地变更"
 			}
-			return "已与全网终端基线同步"
+			return "本地独立模式运行中"
 		}, s.Palette.Accent)
 	})
 }
 
 func (a *App) overviewChecksCard() {
 	kit.Card().Style(fillW).Children(func() {
-		kit.CardHead("shield-check", "安全体检项", func() {
+		kit.CardHead("shield-check", "本机体检项目", func() {
 			kit.Chip(func() string {
 				if n := a.issueCount.Get(); n > 0 {
-					return fmt.Sprintf("%d 项待修复", n)
+					return fmt.Sprintf("%d 项建议处理", n)
 				}
-				return "全部通过"
+				return "状态良好"
 			}, func() s.Color {
 				if a.issueCount.Get() > 0 {
 					return s.Palette.Warning
@@ -158,9 +179,9 @@ func (a *App) overviewChecksCard() {
 						kit.Muted(c.Detail).Style(s.FontSize(kit.Rem(0.8)), single)
 					})
 					kit.Chip(checkStatusLabel(c.Status), checkStatusColor(c.Status))
-					if c.Status == CheckIssue {
-						id := c.ID
-						button.Soft(c.FixLabel, func() { a.FixCheck(id) })
+					if c.Status == CheckIssue && c.Action != "" {
+						act := c.Action
+						button.Soft(c.FixLabel, func() { a.RunCheckAction(act) })
 					}
 				})
 			})
@@ -168,44 +189,29 @@ func (a *App) overviewChecksCard() {
 	})
 }
 
-func (a *App) overviewDeviceShare() {
-	shares := func() []dashboard.DeviceShare {
-		all := a.devices.Get()
-		if len(all) == 0 {
-			return []dashboard.DeviceShare{{ID: "none", Kind: "暂无", Icon: "monitor", Share: 0}}
-		}
-		counts := map[string]int{}
-		for _, d := range all {
-			counts[d.Kind]++
-		}
-		total := float64(len(all))
-		defs := []struct {
-			id, label, icon string
-		}{
-			{"desktop", "桌面终端", "monitor"},
-			{"laptop", "便携笔电", "laptop"},
-			{"server", "机房服务器", "server"},
-			{"tablet", "交互大屏/平板", "tablet"},
-		}
-		var out []dashboard.DeviceShare
-		for _, d := range defs {
-			if n := counts[d.id]; n > 0 {
-				out = append(out, dashboard.DeviceShare{
-					ID:    d.id,
-					Kind:  d.label,
-					Icon:  d.icon,
-					Share: float64(n) / total,
-				})
-			}
-		}
-		return out
-	}
-	dashboard.Devices(shares, dashboard.DevicesOptions{Title: "终端类型分布"})
+func (a *App) overviewLocalCard() {
+	info := a.hostInfo.Get
+	kit.Card().Style(fillW).Children(func() {
+		kit.CardHead("laptop", "本机资源状态", func() {
+			button.Ghost("详情", func() { a.activePage.Set(PageDevice) })
+		})
+		ui.Column().BaseStyle(colBase, s.Gap(10), s.Padding(14, 16)).Style(fillW).Children(func() {
+			display.KeyValue("主机名", func() string { return info().Hostname })
+			display.KeyValue("系统平台", func() string { return info().PlatformName })
+			display.KeyValue("本机 IP", func() string { return info().LocalIP })
+			ui.Show(func() bool { return info().TotalMem > 0 && info().FreeMem > 0 }, func() {
+				usageRow("物理内存", func() float64 { return info().UsedMemPct })
+			})
+			ui.Show(func() bool { return info().TotalDisk > 0 }, func() {
+				usageRow("系统盘", func() float64 { return info().UsedDiskPct })
+			})
+		})
+	})
 }
 
 func (a *App) overviewRecentLogs() {
 	kit.Card().Style(fillW).Children(func() {
-		kit.CardHead("activity", "最近动态", func() {
+		kit.CardHead("activity", "最近记录", func() {
 			button.Ghost("查看全部", func() { a.activePage.Set(PageLogs) })
 		})
 		ui.Column().BaseStyle(colBase, s.Gap(2), s.Padding(8)).Style(fillW).Children(func() {
@@ -224,7 +230,7 @@ func (a *App) overviewRecentLogs() {
 					ui.Box().BaseStyle(dotBase).Style(s.Radius(999), s.Background(logLevelColor(l.Level)))
 					ui.Column().BaseStyle(colBase, s.Gap(2)).Style(flexGrow).Children(func() {
 						ui.Text(l.Message).Style(s.FontSize(kit.Rem(0.84)), single)
-						kit.Muted(l.Target+" · "+l.Time).Style(s.FontSize(kit.Rem(0.75)), single)
+						kit.Muted(l.Category+" · "+l.Time).Style(s.FontSize(kit.Rem(0.75)), single)
 					})
 					ui.Icon(icon.Must("chevron-right")).Style(iconXs, s.TextColor(s.Palette.TextMuted))
 				})

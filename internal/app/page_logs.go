@@ -16,22 +16,22 @@ func (a *App) logsPage() {
 	ui.Column().BaseStyle(colBase, s.Gap(16), s.Padding(20, 24)).Style(fillW).Children(func() {
 		kit.Card().BaseStyle(rowBase, s.Gap(12), s.Padding(12, 16)).Style(fillW).Children(func() {
 			ui.Box().BaseStyle(s.Width(260)).Style(noShrink).Children(func() {
-				input.SearchInput(a.logQuery, input.SearchInputOptions{Placeholder: "搜索设备或日志内容…"})
+				input.SearchInput(a.logQuery, input.SearchInputOptions{Placeholder: "搜索事件或目标…"})
 			})
-			choice.Segments("日志分类筛选", []string{"全部", "安全", "设备", "策略", "补丁"}, a.logFilter)
+			choice.Segments("日志分类筛选", []string{"全部", "清理", "安全", "防护", "更新", "系统"}, a.logFilter)
 			ui.Box().Style(flexGrow)
 			button.Ghost("清空日志", a.ClearLogs)
 		})
 
 		kit.Card().Style(fillW).Children(func() {
-			kit.CardHead("file-text", "操作与安全审计日志", func() {
+			kit.CardHead("file-text", "本机操作与清理日志", func() {
 				kit.Muted(func() string {
 					return fmt.Sprintf("共 %d 条记录", len(a.filteredLogs.Get()))
 				}).Style(s.FontSize(kit.Rem(0.78)))
 			})
 
 			ui.Show(func() bool { return len(a.filteredLogs.Get()) == 0 }, func() {
-				feedback.EmptyState("file-text", "暂无匹配日志", "当前筛选条件下没有可显示的审计事件。", "重置筛选", func() {
+				feedback.EmptyState("file-text", "暂无匹配日志", "当前筛选条件下没有可显示的本机记录。", "重置筛选", func() {
 					a.logQuery.Set("")
 					a.logFilter.Set("全部")
 				})

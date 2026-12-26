@@ -16,19 +16,18 @@ func (a *App) policiesPage() {
 			ui.Column().BaseStyle(colBase, s.Gap(2)).Style(flexGrow).Children(func() {
 				ui.Box().BaseStyle(rowBase, s.Gap(8)).Children(func() {
 					ui.Text(func() string {
-						return fmt.Sprintf("已启用 %d / %d 项安全与管控策略", a.enabledPolicies.Get(), len(a.policies.Get()))
+						return fmt.Sprintf("已开启 %d / %d 项本机防护规则", a.enabledPolicies.Get(), len(a.policies.Get()))
 					}).Style(bold, s.FontSize(kit.Rem(0.98)))
 					ui.Show(a.policiesDirty.Get, func() {
-						kit.Chip("待下发", s.Palette.Warning)
+						kit.Chip("待保存", s.Palette.Warning)
 					})
 				})
-				kit.Muted("调整策略开关后点击“保存并下发”，即可同步到目标终端分组。").Style(s.FontSize(kit.Rem(0.8)))
+				kit.Muted("当前为客户端本地防护配置；接入集控服务端后将同步下发组织安全基线。").Style(s.FontSize(kit.Rem(0.8)))
 			})
 			button.Outline("全部开启", a.EnableAllPolicies)
-			button.Solid("保存并下发", a.DeployPolicies)
+			button.Solid("保存配置", a.SavePolicies)
 		})
 
-		// Two-column responsive card rows
 		ui.DynamicOn(func() int { return len(a.policies.Get()) }, func(total int) {
 			items := a.policies.Peek()
 			for i := 0; i < total; i += 2 {
@@ -84,9 +83,9 @@ func (a *App) policyCard(id string) {
 					ui.Text(p.Title).Style(bold, s.FontSize(kit.Rem(0.95)), single)
 					kit.Chip(p.Category, s.Palette.Accent)
 				})
-				kit.Muted("生效范围："+p.Scope).Style(s.FontSize(kit.Rem(0.76)), single)
+				kit.Muted("策略来源："+p.Source).Style(s.FontSize(kit.Rem(0.76)), single)
 			})
-			sw := choice.LabeledSwitch("策略开关", on, choice.LabeledSwitchOptions{On: "开", Off: "关"})
+			sw := choice.LabeledSwitch("开关"+p.Title, on, choice.LabeledSwitchOptions{On: "开", Off: "关"})
 			sw.OnChange(func() {
 				a.TogglePolicy(id, on.Peek())
 			})

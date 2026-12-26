@@ -10,49 +10,49 @@ import (
 	"github.com/egoist/mygo/ui"
 )
 
-func (a *App) patchesPage() {
+func (a *App) updatesPage() {
 	ui.Column().BaseStyle(colBase, s.Gap(16), s.Padding(20, 24)).Style(fillW).Children(func() {
 		kit.Card().BaseStyle(rowBase, s.Gap(12), s.Padding(14, 16)).Style(fillW).Children(func() {
 			ui.Column().BaseStyle(colBase, s.Gap(2)).Style(flexGrow).Children(func() {
 				ui.Text(func() string {
-					if n := a.pendingPatches.Get(); n > 0 {
-						return fmt.Sprintf("共有 %d 项补丁或软件组件待分发", n)
+					if n := a.pendingUpdates.Get(); n > 0 {
+						return fmt.Sprintf("发现 %d 项可更新组件（本地示例清单）", n)
 					}
-					return "所有受控终端补丁与组件均已完成部署"
+					return "当前客户端组件均为最新状态"
 				}).Style(bold, s.FontSize(kit.Rem(0.98)))
-				kit.Muted("支持按风险等级单包推送或一键批量下发（本地模拟进度）。").Style(s.FontSize(kit.Rem(0.8)))
+				kit.Muted("后续接入更新源与集控分发服务后将执行真实下载与签名校验。").Style(s.FontSize(kit.Rem(0.8)))
 			})
-			ui.Show(func() bool { return a.pendingPatches.Get() > 0 }, func() {
-				button.Solid("全部下发", a.DeployAllPatches)
+			ui.Show(func() bool { return a.pendingUpdates.Get() > 0 }, func() {
+				button.Solid("全部更新", a.InstallAllUpdates)
 			})
 		})
 
 		ui.Column().BaseStyle(colBase, s.Gap(12)).Style(fillW).Children(func() {
-			ui.For(a.patches.Get, func(p PatchItem) string { return p.ID }, func(p PatchItem) {
-				id := p.ID
+			ui.For(a.updates.Get, func(u UpdateItem) string { return u.ID }, func(u UpdateItem) {
+				id := u.ID
 				kit.Card().BaseStyle(cardPadBase, s.Gap(10)).Style(fillW).Children(func() {
 					ui.Box().BaseStyle(rowBase, s.Gap(12)).Style(fillW).Children(func() {
-						iconTile(p.Icon, severityColor(p.Severity))
+						iconTile(u.Icon, severityColor(u.Severity))
 						ui.Column().BaseStyle(colBase, s.Gap(2)).Style(flexGrow).Children(func() {
 							ui.Box().BaseStyle(rowBase, s.Gap(8)).Children(func() {
-								ui.Text(p.Name).Style(bold, s.FontSize(kit.Rem(0.95)), single)
-								kit.Chip(p.Version, s.Palette.TextMuted)
-								kit.Chip(p.Severity, severityColor(p.Severity))
+								ui.Text(u.Name).Style(bold, s.FontSize(kit.Rem(0.95)), single)
+								kit.Chip(u.Version, s.Palette.TextMuted)
+								kit.Chip(u.Severity, severityColor(u.Severity))
 							})
-							kit.Muted(p.Detail).Style(s.FontSize(kit.Rem(0.82)), single)
+							kit.Muted(u.Detail).Style(s.FontSize(kit.Rem(0.82)), single)
 						})
 
-						switch p.State {
-						case PatchDone:
-							kit.Chip("已部署", s.Palette.Success)
-						case PatchDeploying:
+						switch u.State {
+						case UpdateInstalled:
+							kit.Chip("已安装", s.Palette.Success)
+						case UpdateInstalling:
 							ui.Column().BaseStyle(colBase, s.Gap(4)).Style(s.Width(160), noShrink).Children(func() {
-								feedback.ProgressBar(p.Name+"分发进度", p.Progress)
-								kit.Muted(fmt.Sprintf("下发中 %.0f%%", p.Progress*100)).Style(s.FontSize(kit.Rem(0.75)))
+								feedback.ProgressBar(u.Name+"更新进度", u.Progress)
+								kit.Muted(fmt.Sprintf("更新中 %.0f%%", u.Progress*100)).Style(s.FontSize(kit.Rem(0.75)))
 							})
 						default:
-							kit.Muted(fmt.Sprintf("影响 %d 台终端", p.Affected)).Style(s.FontSize(kit.Rem(0.8)), noShrink)
-							button.Soft("立即下发", func() { a.DeployPatch(id) })
+							kit.Muted(u.SizeText).Style(s.FontSize(kit.Rem(0.8)), noShrink)
+							button.Soft("立即更新", func() { a.InstallUpdate(id) })
 						}
 					})
 				})
