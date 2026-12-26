@@ -2,6 +2,7 @@ package app
 
 import (
 	"github.com/ELY-Open-Source/CrychicUI/button"
+	"github.com/ELY-Open-Source/CrychicUI/feedback"
 	"github.com/ELY-Open-Source/CrychicUI/icon"
 	"github.com/ELY-Open-Source/CrychicUI/kit"
 	"github.com/ELY-Open-Source/CrychicUI/layout"
@@ -62,22 +63,25 @@ func (a *App) View() {
 				ui.Column().BaseStyle(colBase, s.Gap(16)).Style(fillW, s.MaxWidth(1160)).Children(func() {
 					a.noticeStrip()
 					ui.DynamicOn(a.activePage.Get, func(page string) {
-						switch page {
-						case PageCleaner:
-							a.cleanerPage()
-						case PageDevice:
-							a.devicePage()
-						case PagePolicies:
-							a.policiesPage()
-						case PageUpdates:
-							a.updatesPage()
-						case PageLogs:
-							a.logsPage()
-						case PageSettings:
-							a.settingsPage()
-						default:
-							a.overviewPage()
-						}
+						wrap := ui.Column().BaseStyle(colBase).Style(fillW)
+						kit.Arrive(wrap, kit.From{Y: 8, Fade: 1}, 0).Children(func() {
+							switch page {
+							case PageCleaner:
+								a.cleanerPage()
+							case PageDevice:
+								a.devicePage()
+							case PagePolicies:
+								a.policiesPage()
+							case PageUpdates:
+								a.updatesPage()
+							case PageLogs:
+								a.logsPage()
+							case PageSettings:
+								a.settingsPage()
+							default:
+								a.overviewPage()
+							}
+						})
 					})
 				})
 			})
@@ -202,17 +206,26 @@ func (a *App) floatingBottomDock(pillLook s.Attr) {
 }
 
 func (a *App) noticeStrip() {
-	ui.Show(func() bool { return a.notice.Get() != "" }, func() {
-		ui.Box().BaseStyle(rowBase, s.Gap(10), s.Padding(10, 16)).Style(
-			fillW,
-			s.Radius(kit.Radius(1.25)),
-			s.Background(s.Palette.Background),
-			s.BorderWidth(1),
-			s.BorderColor(func() s.Color { return logLevelColor(a.noticeKind.Get()).Alpha(0.35) }),
-			s.Shadow(cardShadow),
-		).Children(func() {
-			ui.Box().BaseStyle(dotBase).Style(s.Radius(999), s.Background(func() s.Color { return logLevelColor(a.noticeKind.Get()) }))
-			ui.Text(a.notice.Get).Style(s.FontSize(kit.Rem(0.84)), flexGrow, single)
+	ui.DynamicOn(func() string {
+		if a.notice.Get() == "" {
+			return ""
+		}
+		return string(a.noticeKind.Get())
+	}, func(kind string) {
+		if kind == "" {
+			return
+		}
+		tone := feedback.ToneInfo
+		switch LogLevel(kind) {
+		case LogOK:
+			tone = feedback.ToneSuccess
+		case LogWarn:
+			tone = feedback.ToneWarning
+		case LogErr:
+			tone = feedback.ToneDanger
+		}
+		ui.Box().BaseStyle(rowBase, s.Gap(8)).Style(fillW, s.Shadow(cardShadow), s.Radius(kit.Radius(1.2))).Children(func() {
+			feedback.Alert(tone, "", a.notice.Get).Style(flexGrow)
 			button.Ghost("关闭", func() { a.notice.Set("") })
 		})
 	})

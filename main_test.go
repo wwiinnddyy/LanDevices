@@ -30,6 +30,16 @@ func (p testCleanerProvider) Targets() []cleaner.Target {
 			MinAge:          0,
 			Roots:           p.roots,
 		},
+		{
+			ID:              "test-caution",
+			Name:            "测试谨慎缓存",
+			Description:     "用于测试删除前确认弹窗",
+			Icon:            "code",
+			Risk:            cleaner.RiskCaution,
+			DefaultSelected: false,
+			MinAge:          0,
+			Roots:           p.roots,
+		},
 	}
 }
 func (p testCleanerProvider) QuerySpecial(context.Context, cleaner.Target) (int, int64, error) {
@@ -145,7 +155,7 @@ func TestLanDevicesClientFlows(t *testing.T) {
 	if err := tt.Click("开始扫描"); err != nil {
 		t.Fatalf("click cleaner scan: %v", err)
 	}
-	waitForText(t, tt, "共发现 1 个可清理文件（2.0 KB）")
+	waitForText(t, tt, "共发现 2 个可清理文件（4.0 KB）")
 	if err := tt.Click("立即清理 (2.0 KB)"); err != nil {
 		t.Fatalf("click clean now: %v", err)
 	}
@@ -154,6 +164,32 @@ func TestLanDevicesClientFlows(t *testing.T) {
 		t.Errorf("expected temp junk file to be removed")
 	}
 	assertClean(t, tt, "cleaner")
+
+	// Verify DangerDialog triggers when a caution item is selected.
+	if err := os.WriteFile(junk, make([]byte, 1024), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := tt.Click("重新扫描"); err != nil {
+		t.Fatalf("click rescan: %v", err)
+	}
+	waitForText(t, tt, "共发现 2 个可清理文件（2.0 KB）")
+	if err := tt.Click("选择测试谨慎缓存"); err != nil {
+		t.Fatalf("select caution item: %v", err)
+	}
+	if err := tt.Click("立即清理 (2.0 KB)"); err != nil {
+		t.Fatalf("click clean caution: %v", err)
+	}
+	tt.Frame()
+	if !tt.HasText("确认清理谨慎项") {
+		t.Fatalf("expected DangerDialog when caution item selected; texts=%q", tt.Texts())
+	}
+	if err := tt.Click("取消"); err != nil {
+		t.Fatalf("cancel caution dialog: %v", err)
+	}
+	tt.Frame()
+	if _, err := os.Stat(junk); err != nil {
+		t.Errorf("expected junk file to remain after cancelling DangerDialog: %v", err)
+	}
 
 	// Device info page.
 	if err := tt.Click("本机信息"); err != nil {

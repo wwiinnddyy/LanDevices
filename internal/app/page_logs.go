@@ -5,22 +5,43 @@ import (
 
 	"github.com/ELY-Open-Source/CrychicUI/button"
 	"github.com/ELY-Open-Source/CrychicUI/choice"
+	"github.com/ELY-Open-Source/CrychicUI/data"
 	"github.com/ELY-Open-Source/CrychicUI/feedback"
 	"github.com/ELY-Open-Source/CrychicUI/input"
 	"github.com/ELY-Open-Source/CrychicUI/kit"
+	"github.com/ELY-Open-Source/CrychicUI/overlay"
 	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 )
 
 func (a *App) logsPage() {
+	overlay.DangerDialog(
+		"确认清空操作日志？",
+		"清空后当前会话内的体检、清理与设置记录将无法恢复。",
+		a.clearLogsConfirm,
+		overlay.DangerDialogOptions{
+			Cancel:  "取消",
+			Confirm: "清空日志",
+			OnAction: func(_ string) {
+				a.ClearLogs()
+			},
+		},
+	)
+
 	ui.Column().BaseStyle(colBase, s.Gap(16)).Style(fillW).Children(func() {
-		floatHeroCard().BaseStyle(rowBase, s.Gap(12), s.Padding(12, 16)).Style(fillW).Children(func() {
-			ui.Box().BaseStyle(s.Width(260)).Style(noShrink).Children(func() {
+		floatHeroCard().BaseStyle(rowBase, s.Gap(12), s.Padding(12, 16), s.Wrap(true)).Style(fillW).Children(func() {
+			ui.Box().BaseStyle(s.Width(250)).Style(noShrink).Children(func() {
 				input.SearchInput(a.logQuery, input.SearchInputOptions{Placeholder: "搜索事件或目标…"})
 			})
 			choice.Segments("日志分类筛选", []string{"全部", "清理", "安全", "防护", "更新", "系统"}, a.logFilter)
 			ui.Box().Style(flexGrow)
-			button.Ghost("清空日志", a.ClearLogs)
+			button.Ghost("清空日志", func() {
+				if len(a.logs.Peek()) == 0 {
+					a.showNotice(LogInfo, "当前没有可清空的日志记录")
+					return
+				}
+				a.clearLogsConfirm.Set(true)
+			})
 		})
 
 		floatCard().Style(fillW).Children(func() {
@@ -36,19 +57,31 @@ func (a *App) logsPage() {
 					a.logFilter.Set("全部")
 				})
 			}, func() {
-				ui.Column().BaseStyle(colBase, s.Gap(2), s.Padding(8)).Style(fillW).Children(func() {
-					ui.For(a.filteredLogs.Get, func(l LogEntry) string { return l.ID }, func(l LogEntry) {
-						ui.Box().BaseStyle(rowBase, s.Gap(12), s.Padding(10, 12)).Style(
-							fillW,
-							s.Radius(kit.Radius(1)),
-							s.Hover(s.Background(s.Palette.SurfaceHover)),
-						).Children(func() {
-							ui.Box().BaseStyle(dotBase).Style(s.Radius(999), s.Background(logLevelColor(l.Level)))
-							kit.Muted(l.Time).Style(s.FontSize(kit.Rem(0.8)), s.Width(72), noShrink)
-							kit.Chip(l.Category, logLevelColor(l.Level))
-							ui.Text(l.Target).Style(bold, s.FontSize(kit.Rem(0.84)), s.Width(160), single, noShrink)
-							ui.Text(l.Message).Style(s.FontSize(kit.Rem(0.86)), flexGrow, single)
-						})
+				ui.Box().BaseStyle(s.Padding(10)).Style(fillW).Children(func() {
+					data.LogList("操作日志列表", func() []data.LogLine {
+						src := a.filteredLogs.Get()
+						out := make([]data.LogLine, 0, len(src))
+						for _, l := range src {
+							lvl := data.LevelInfo
+							switch l.Level {
+							case LogWarn:
+								lvl = data.LevelWarn
+							case LogErr:
+								lvl = data.LevelError
+							case LogOK:
+								lvl = data.LevelDebug
+							}
+							out = append(out, data.LogLine{
+								ID:    l.ID,
+								Level: lvl,
+								Time:  l.Time,
+								Text:  "[" + l.Category + "] " + l.Target + " — " + l.Message,
+							})
+						}
+						return out
+					}, data.LogListOptions{
+						Height: 440,
+						Levels: [4]string{"成功", "信息", "警告", "错误"},
 					})
 				})
 			})

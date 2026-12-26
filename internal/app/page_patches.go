@@ -19,7 +19,7 @@ func (a *App) updatesPage() {
 						return fmt.Sprintf("发现 %d 项可更新组件（本地示例清单）", n)
 					}
 					return "当前客户端组件均为最新状态"
-				}).Style(bold, s.FontSize(kit.Rem(0.98)))
+				}).Style(bold, s.FontSize(kit.Rem(1.02)))
 				kit.Muted("后续接入更新源与集控分发服务后将执行真实下载与签名校验。").Style(s.FontSize(kit.Rem(0.8)))
 			})
 			ui.Show(func() bool { return a.pendingUpdates.Get() > 0 }, func() {
@@ -27,10 +27,18 @@ func (a *App) updatesPage() {
 			})
 		})
 
+		ui.Show(func() bool { return a.pendingUpdates.Get() == 0 }, func() {
+			floatCard().BaseStyle(s.Padding(12)).Style(fillW).Children(func() {
+				feedback.SuccessState("所有更新均已完成", "当前客户端组件与安全基线规则均处于最新示例版本。", "", nil)
+			})
+		})
+
+		arrive := kit.Stagger()
 		ui.Column().BaseStyle(colBase, s.Gap(12)).Style(fillW).Children(func() {
 			ui.For(a.updates.Get, func(u UpdateItem) string { return u.ID }, func(u UpdateItem) {
 				id := u.ID
-				kit.Lift(floatCard()).BaseStyle(cardPadBase, s.Gap(10)).Style(fillW).Children(func() {
+				card := kit.Lift(floatCard()).BaseStyle(cardPadBase, s.Gap(10)).Style(fillW)
+				arrive(card).Children(func() {
 					ui.Box().BaseStyle(rowBase, s.Gap(12)).Style(fillW).Children(func() {
 						iconTile(u.Icon, severityColor(u.Severity))
 						ui.Column().BaseStyle(colBase, s.Gap(2)).Style(flexGrow).Children(func() {
@@ -46,9 +54,9 @@ func (a *App) updatesPage() {
 						case UpdateInstalled:
 							kit.Chip("已安装", s.Palette.Success)
 						case UpdateInstalling:
-							ui.Column().BaseStyle(colBase, s.Gap(4)).Style(s.Width(160), noShrink).Children(func() {
-								feedback.ProgressBar(u.Name+"更新进度", u.Progress)
-								kit.Muted(fmt.Sprintf("更新中 %.0f%%", u.Progress*100)).Style(s.FontSize(kit.Rem(0.75)))
+							ui.Box().BaseStyle(rowBase, s.Gap(10)).Style(s.Width(170), noShrink).Children(func() {
+								feedback.ProgressRing(u.Name+"更新", u.Progress, feedback.ProgressRingOptions{Format: "%.0f%%"}).Style(s.Size(44, 44))
+								kit.Muted("正在更新…").Style(s.FontSize(kit.Rem(0.8)))
 							})
 						default:
 							kit.Muted(u.SizeText).Style(s.FontSize(kit.Rem(0.8)), noShrink)

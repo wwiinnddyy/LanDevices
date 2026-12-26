@@ -1,6 +1,8 @@
 package app
 
 import (
+	"fmt"
+
 	"github.com/ELY-Open-Source/CrychicUI/button"
 	"github.com/ELY-Open-Source/CrychicUI/choice"
 	"github.com/ELY-Open-Source/CrychicUI/display"
@@ -79,25 +81,31 @@ func (a *App) settingsPage() {
 					})
 				})
 
-				ui.Box().BaseStyle(rowBase, s.Gap(12)).Style(fillW).Children(func() {
-					ui.Column().BaseStyle(colBase, s.Gap(2)).Style(flexGrow).Children(func() {
-						ui.Text("启动时自动体检").Style(bold, s.FontSize(kit.Rem(0.92)))
-						kit.Muted("启动客户端后自动检测本机空间与防护项。").Style(s.FontSize(kit.Rem(0.8)))
-					})
-					choice.Toggle("启动时自动体检", a.autoScan)
-				})
+				choice.ToggleRow("启动时自动体检", "启动客户端后自动检测本机空间与防护项。", a.autoScan)
 			})
 		})
 
 		floatCard().Style(fillW).Children(func() {
-			kit.CardHead("info", "关于阑山设备客户端", nil)
-			ui.Column().BaseStyle(colBase, s.Gap(8), s.Padding(16)).Style(fillW).Children(func() {
-				display.KeyValue("应用名称", "阑山设备 (LanDevices) 客户端")
-				display.KeyValue("当前版本", "0.1.0")
-				display.KeyValue("当前平台", func() string { return a.hostInfo.Get().PlatformName })
-				display.KeyValue("桌面框架", "MyGo v1.0.0-beta.15 (Pure Go)")
-				display.KeyValue("组件库", "ELY-Open-Source/CrychicUI v1.1.1")
-				display.KeyValue("运行模式", "本地独立模式（垃圾清理与本机信息为真实实现）")
+			kit.CardHead("info", "关于阑山设备客户端", func() {
+				button.CopyButton("复制环境信息", func() string {
+					d := a.hostInfo.Get()
+					return fmt.Sprintf("LanDevices 0.1.0 | %s | %s | %s", d.Hostname, d.PlatformName, d.GoVersion)
+				}, button.CopyButtonOptions{
+					OnCopy: func() { a.showNotice(LogInfo, "已复制客户端环境信息") },
+				})
+			})
+			ui.Box().BaseStyle(s.Padding(14, 16)).Style(fillW).Children(func() {
+				display.DescriptionList(func() []display.KeyValuePair {
+					d := a.hostInfo.Get()
+					return []display.KeyValuePair{
+						{ID: "name", Key: "应用名称", Value: "阑山设备 (LanDevices) 客户端"},
+						{ID: "ver", Key: "当前版本", Value: "0.1.0"},
+						{ID: "os", Key: "当前平台", Value: d.PlatformName},
+						{ID: "fw", Key: "桌面框架", Value: "MyGo v1.0.0-beta.15 (Pure Go)"},
+						{ID: "ui", Key: "组件库", Value: "ELY-Open-Source/CrychicUI v1.1.1"},
+						{ID: "mode", Key: "运行模式", Value: "本地独立模式（垃圾清理与本机信息为真实实现）"},
+					}
+				})
 			})
 		})
 	})

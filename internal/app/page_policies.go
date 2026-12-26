@@ -5,6 +5,7 @@ import (
 
 	"github.com/ELY-Open-Source/CrychicUI/button"
 	"github.com/ELY-Open-Source/CrychicUI/choice"
+	"github.com/ELY-Open-Source/CrychicUI/feedback"
 	"github.com/ELY-Open-Source/CrychicUI/kit"
 	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
@@ -17,7 +18,7 @@ func (a *App) policiesPage() {
 				ui.Box().BaseStyle(rowBase, s.Gap(8)).Children(func() {
 					ui.Text(func() string {
 						return fmt.Sprintf("已开启 %d / %d 项本机防护规则", a.enabledPolicies.Get(), len(a.policies.Get()))
-					}).Style(bold, s.FontSize(kit.Rem(0.98)))
+					}).Style(bold, s.FontSize(kit.Rem(1.02)))
 					ui.Show(a.policiesDirty.Get, func() {
 						kit.Chip("待保存", s.Palette.Warning)
 					})
@@ -28,6 +29,11 @@ func (a *App) policiesPage() {
 			button.Solid("保存配置", a.SavePolicies)
 		})
 
+		ui.Show(a.policiesDirty.Get, func() {
+			feedback.Alert(feedback.ToneWarning, "有未保存的策略更改", "点击右上角“保存配置”以应用到本机客户端状态。")
+		})
+
+		arrive := kit.Stagger()
 		ui.DynamicOn(func() int { return len(a.policies.Get()) }, func(total int) {
 			items := a.policies.Peek()
 			for i := 0; i < total; i += 2 {
@@ -38,9 +44,9 @@ func (a *App) policiesPage() {
 					right = items[i+1]
 				}
 				ui.Box().BaseStyle(rowBase, s.Gap(14), s.Align(s.Stretch)).Style(fillW).Children(func() {
-					a.policyCard(left.ID)
+					arrive(a.policyCard(left.ID))
 					if hasRight {
-						a.policyCard(right.ID)
+						arrive(a.policyCard(right.ID))
 					} else {
 						ui.Box().Style(flexGrow)
 					}
@@ -50,7 +56,7 @@ func (a *App) policiesPage() {
 	})
 }
 
-func (a *App) policyCard(id string) {
+func (a *App) policyCard(id string) ui.Element {
 	peek := func() Policy {
 		for _, p := range a.policies.Peek() {
 			if p.ID == id {
@@ -75,7 +81,16 @@ func (a *App) policyCard(id string) {
 		}
 	})
 
-	kit.Lift(floatCard()).BaseStyle(cardPadBase, s.Gap(10)).Style(flexGrow).Children(func() {
+	card := kit.Lift(floatCard()).BaseStyle(cardPadBase, s.Gap(10)).Style(
+		flexGrow,
+		s.BorderColor(func() s.Color {
+			if on.Get() {
+				return s.Palette.Accent.Alpha(0.35)
+			}
+			return s.Palette.Border.Alpha(0.85)
+		}),
+	)
+	return card.Children(func() {
 		ui.Box().BaseStyle(rowBase, s.Gap(12)).Style(fillW).Children(func() {
 			iconTile(p.Icon, s.Palette.Accent)
 			ui.Column().BaseStyle(colBase, s.Gap(2)).Style(flexGrow).Children(func() {

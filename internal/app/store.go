@@ -46,15 +46,22 @@ type App struct {
 	hostInfo *ui.Signal[sysinfo.Info]
 
 	// Real cross-platform junk cleaner state
-	cleanItems     *ui.Signal[[]CleanTargetView]
-	cleanSnapshot  *cleaner.ScanSnapshot
-	cleanPhase     *ui.Signal[string] // "idle", "scanning", "scanned", "cleaning", "done"
-	cleanProgress  *ui.Signal[float64]
-	cleanStage     *ui.Signal[string]
-	cleanLastFreed *ui.Signal[int64]
-	cleanLastFiles *ui.Signal[int]
-	cleanLastSkip  *ui.Signal[int]
-	cancelCleanOp  context.CancelFunc
+	cleanItems       *ui.Signal[[]CleanTargetView]
+	cleanSnapshot    *cleaner.ScanSnapshot
+	cleanPhase       *ui.Signal[string] // "idle", "scanning", "scanned", "cleaning", "done"
+	cleanProgress    *ui.Signal[float64]
+	cleanStage       *ui.Signal[string]
+	cleanFilter      *ui.Signal[string] // "全部", "安全", "谨慎", "有垃圾"
+	cleanTipOpen     *ui.Signal[bool]
+	cleanConfirmOpen *ui.Signal[bool]
+	cleanLastFreed   *ui.Signal[int64]
+	cleanLastFiles   *ui.Signal[int]
+	cleanLastSkip    *ui.Signal[int]
+	cancelCleanOp    context.CancelFunc
+
+	// Dialog & refresh indicators
+	clearLogsConfirm *ui.Signal[bool]
+	refreshingInfo   *ui.Signal[bool]
 
 	// Overview health checks, local policies, updates, logs
 	checks       *ui.Signal[[]CheckItem]
@@ -98,7 +105,10 @@ type App struct {
 	cleanSelSize     *ui.Memo[int64]
 	cleanSelFiles    *ui.Memo[int]
 	cleanSelCount    *ui.Memo[int]
+	cleanSafeSelSize *ui.Memo[int64]
+	cleanCautSelSize *ui.Memo[int64]
 	cleanCautionSel  *ui.Memo[bool]
+	filteredClean    *ui.Memo[[]CleanTargetView]
 	filteredLogs     *ui.Memo[[]LogEntry]
 }
 
@@ -128,13 +138,18 @@ func NewWithOptions(opts Options) *App {
 		notice:         ui.NewSignal(""),
 		noticeKind:     ui.NewSignal(LogInfo),
 		hostInfo:       ui.NewSignal(info),
-		cleanItems:     ui.NewSignalFunc(initialCleanerItems(cl), slices.Equal),
-		cleanPhase:     ui.NewSignal("idle"),
-		cleanProgress:  ui.NewSignal(0.0),
-		cleanStage:     ui.NewSignal(""),
-		cleanLastFreed: ui.NewSignal(int64(0)),
-		cleanLastFiles: ui.NewSignal(0),
-		cleanLastSkip:  ui.NewSignal(0),
+		cleanItems:       ui.NewSignalFunc(initialCleanerItems(cl), slices.Equal),
+		cleanPhase:       ui.NewSignal("idle"),
+		cleanProgress:    ui.NewSignal(0.0),
+		cleanStage:       ui.NewSignal(""),
+		cleanFilter:      ui.NewSignal("全部"),
+		cleanTipOpen:     ui.NewSignal(true),
+		cleanConfirmOpen: ui.NewSignal(false),
+		cleanLastFreed:   ui.NewSignal(int64(0)),
+		cleanLastFiles:   ui.NewSignal(0),
+		cleanLastSkip:    ui.NewSignal(0),
+		clearLogsConfirm: ui.NewSignal(false),
+		refreshingInfo:   ui.NewSignal(false),
 		checks:         ui.NewSignalFunc(initialChecks(info), slices.Equal),
 		policies:       ui.NewSignalFunc(initialPolicies(), slices.Equal),
 		updates:        ui.NewSignalFunc(initialUpdates(), slices.Equal),
@@ -246,6 +261,24 @@ func NewWithOptions(opts Options) *App {
 		}
 		return n
 	})
+	a.cleanSafeSelSize = ui.NewMemo(func() int64 {
+		var s int64
+		for _, it := range a.cleanItems.Get() {
+			if it.Selected && it.Risk != cleaner.RiskCaution {
+				s += it.Size
+			}
+		}
+		return s
+	})
+	a.cleanCautSelSize = ui.NewMemo(func() int64 {
+		var s int64
+		for _, it := range a.cleanItems.Get() {
+			if it.Selected && it.Risk == cleaner.RiskCaution {
+				s += it.Size
+			}
+		}
+		return s
+	})
 	a.cleanCautionSel = ui.NewMemo(func() bool {
 		for _, it := range a.cleanItems.Get() {
 			if it.Selected && it.Risk == cleaner.RiskCaution && (it.Files > 0 || it.Size > 0) {
@@ -254,6 +287,28 @@ func NewWithOptions(opts Options) *App {
 		}
 		return false
 	})
+	a.filteredClean = ui.NewMemoFunc(func() []CleanTargetView {
+		f := a.cleanFilter.Get()
+		var out []CleanTargetView
+		for _, it := range a.cleanItems.Get() {
+			switch f {
+			case "安全":
+				if it.Risk == cleaner.RiskCaution {
+					continue
+				}
+			case "谨慎":
+				if it.Risk != cleaner.RiskCaution {
+					continue
+				}
+			case "有垃圾":
+				if it.Files == 0 && it.Size == 0 {
+					continue
+				}
+			}
+			out = append(out, it)
+		}
+		return out
+	}, slices.Equal)
 	a.filteredLogs = ui.NewMemoFunc(func() []LogEntry {
 		q := strings.ToLower(strings.TrimSpace(a.logQuery.Get()))
 		filter := a.logFilter.Get()
@@ -350,12 +405,20 @@ func (a *App) appendLog(category string, level LogLevel, target, msg string) {
 	a.logs.Set(next)
 }
 
-// RefreshHostInfo re-reads real local hardware & OS metrics.
+// RefreshHostInfo re-reads real local hardware & OS metrics with a brief spin cue.
 func (a *App) RefreshHostInfo() {
+	a.refreshingInfo.Set(true)
 	info := a.collectInfo()
 	a.hostInfo.Set(info)
 	a.appendLog("系统", LogInfo, info.Hostname, "已刷新本机硬件与存储空间信息")
 	a.showNotice(LogInfo, "已刷新本机信息")
+	if a.ctx != nil {
+		a.ctx.After(550*time.Millisecond, func() {
+			a.refreshingInfo.Set(false)
+		})
+	} else {
+		a.refreshingInfo.Set(false)
+	}
 }
 
 // StartJunkScan runs the real cross-platform cleaner scan in a background goroutine.
@@ -435,6 +498,27 @@ func (a *App) StartJunkScan() {
 			a.showNotice(LogInfo, msg)
 		})
 	}()
+}
+
+// RequestJunkClean checks if caution categories are selected and opens a DangerDialog
+// before deleting them; pure safe items clean immediately.
+func (a *App) RequestJunkClean() {
+	if a.cleanPhase.Peek() == "scanning" || a.cleanPhase.Peek() == "cleaning" {
+		return
+	}
+	if a.cleanSnapshot == nil {
+		a.showNotice(LogWarn, "请先执行扫描，再清理选中的垃圾项")
+		return
+	}
+	if a.cleanSelFiles.Peek() == 0 && a.cleanSelSize.Peek() == 0 {
+		a.showNotice(LogWarn, "当前没有选中的可清理项")
+		return
+	}
+	if a.cleanCautionSel.Peek() {
+		a.cleanConfirmOpen.Set(true)
+		return
+	}
+	a.StartJunkClean()
 }
 
 // StartJunkClean safely deletes files for the currently selected targets on a background goroutine.

@@ -1,8 +1,6 @@
 package app
 
 import (
-	"fmt"
-
 	"github.com/ELY-Open-Source/CrychicUI/icon"
 	"github.com/ELY-Open-Source/CrychicUI/kit"
 	s "github.com/egoist/mygo/style"
@@ -116,42 +114,5 @@ func kpiCard(iconName, label string, value func() string, sub func() string, ink
 		})
 		kit.Numeric(value).Style(bold, s.FontSize(kit.Rem(1.65)))
 		kit.Muted(sub).Style(s.FontSize(kit.Rem(0.78)), single)
-	})
-}
-
-func usageRow(label string, pct func() float64) ui.Element {
-	return ui.Column().BaseStyle(colBase, s.Gap(4)).Style(fillW).Children(func() {
-		ui.Box().BaseStyle(rowBase, s.Gap(8)).Style(fillW).Children(func() {
-			kit.Muted(label).Style(s.FontSize(kit.Rem(0.8)), flexGrow)
-			kit.Numeric(func() string { return fmt.Sprintf("%.0f%%", pct()) }).Style(s.FontSize(kit.Rem(0.8)), bold)
-		})
-		track := ui.Box().BaseStyle(s.Height(6)).Style(fillW, s.Radius(999), s.Background(s.Palette.SurfaceHover), s.Overflow(s.Clip))
-		fillAnim := ui.AnimateTo(func() float32 {
-			v := pct() / 100
-			if v < 0 {
-				return 0
-			}
-			if v > 1 {
-				return 1
-			}
-			return float32(v)
-		}, ui.Smooth)
-		track.Children(func() {
-			ui.Box().Style(
-				s.Height(s.Fill),
-				s.Width(func() s.Length { return s.Percent(fillAnim.Get() * 100) }),
-				s.Radius(999),
-				s.Background(func() s.Color {
-					v := pct()
-					if v >= 80 {
-						return s.Palette.Danger
-					}
-					if v >= 65 {
-						return s.Palette.Warning
-					}
-					return s.Palette.Accent
-				}),
-			)
-		})
 	})
 }
