@@ -14,8 +14,8 @@ import (
 
 func (a *App) devicePage() {
 	info := a.hostInfo.Get
-	ui.Column().BaseStyle(colBase, s.Gap(16), s.Padding(20, 24)).Style(fillW).Children(func() {
-		kit.Card().BaseStyle(rowBase, s.Gap(16), s.Padding(18, 20)).Style(fillW).Children(func() {
+	ui.Column().BaseStyle(colBase, s.Gap(16)).Style(fillW).Children(func() {
+		floatHeroCard().BaseStyle(rowBase, s.Gap(16), s.Padding(20, 22)).Style(fillW).Children(func() {
 			iconTile("laptop", s.Palette.Accent)
 			ui.Column().BaseStyle(colBase, s.Gap(2)).Style(flexGrow).Children(func() {
 				ui.Box().BaseStyle(rowBase, s.Gap(8)).Children(func() {
@@ -32,7 +32,7 @@ func (a *App) devicePage() {
 		})
 
 		ui.Box().BaseStyle(s.Direction(s.Horizontal), s.Align(s.Start), s.Gap(16)).Style(fillW).Children(func() {
-			kit.Card().Style(s.Grow(3), s.MinWidth(0)).Children(func() {
+			floatCard().Style(s.Grow(3), s.MinWidth(0)).Children(func() {
 				kit.CardHead("cpu", "硬件与系统信息", nil)
 				ui.Column().BaseStyle(colBase, s.Gap(10), s.Padding(16)).Style(fillW).Children(func() {
 					display.KeyValue("设备主机名", func() string { return info().Hostname })
@@ -47,7 +47,7 @@ func (a *App) devicePage() {
 			})
 
 			ui.Column().BaseStyle(colBase, s.Gap(16)).Style(s.Grow(2), s.MinWidth(290)).Children(func() {
-				kit.Card().Style(fillW).Children(func() {
+				floatCard().Style(fillW).Children(func() {
 					kit.CardHead("hard-drive", "实时资源概况", nil)
 					ui.Column().BaseStyle(colBase, s.Gap(14), s.Padding(16)).Style(fillW).Children(func() {
 						ui.Show(func() bool { return info().TotalMem > 0 }, func() {
@@ -81,7 +81,7 @@ func (a *App) devicePage() {
 					})
 				})
 
-				kit.Card().Style(fillW).Children(func() {
+				floatCard().Style(fillW).Children(func() {
 					kit.CardHead("globe", "集控服务端接入", nil)
 					ui.Column().BaseStyle(colBase, s.Gap(10), s.Padding(16)).Style(fillW).Children(func() {
 						kit.Chip("未连接集控平台", s.Palette.Warning)

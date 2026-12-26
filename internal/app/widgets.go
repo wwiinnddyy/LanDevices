@@ -87,8 +87,28 @@ func iconTile(name string, ink s.Color) ui.Element {
 	})
 }
 
+func floatCard() ui.Element {
+	return ui.Column().Style(
+		s.Background(s.Palette.Background),
+		s.BorderWidth(1),
+		s.BorderColor(s.Palette.Border.Alpha(0.85)),
+		s.Radius(kit.Radius(1.25)),
+		s.Shadow(cardShadow),
+	)
+}
+
+func floatHeroCard() ui.Element {
+	return ui.Column().Style(
+		s.Background(s.Palette.Background),
+		s.BorderWidth(1),
+		s.BorderColor(s.Palette.Border.Alpha(0.75)),
+		s.Radius(kit.Radius(1.5)),
+		s.Shadow(heroShadow),
+	)
+}
+
 func kpiCard(iconName, label string, value func() string, sub func() string, ink s.Color) ui.Element {
-	card := kit.Lift(kit.Card()).BaseStyle(cardPadBase, s.Gap(8)).Style(flexGrow)
+	card := kit.Lift(floatCard()).BaseStyle(cardPadBase, s.Gap(8)).Style(flexGrow)
 	return card.Children(func() {
 		ui.Box().BaseStyle(rowBase, s.Gap(8)).Style(fillW).Children(func() {
 			iconTile(iconName, ink)

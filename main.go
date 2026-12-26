@@ -13,9 +13,9 @@ func main() {
 	mygo.App.WhenReady(func() {
 		mygo.NewWindow(mygo.WindowOptions{
 			Title:     "阑山设备",
-			Width:     1200,
-			Height:    780,
-			MinWidth:  960,
+			Width:     1240,
+			Height:    800,
+			MinWidth:  980,
 			MinHeight: 640,
 			StateKey:  "main",
 			Content:   ui.View(console.View),

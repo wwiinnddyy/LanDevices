@@ -758,18 +758,33 @@ func (a *App) ClearLogs() {
 	a.showNotice(LogInfo, "已清空当前会话操作日志")
 }
 
+func (a *App) applyViewTheme() {
+	if a.ctx == nil {
+		return
+	}
+	switch a.themeMode.Peek() {
+	case "浅色":
+		a.ctx.SetTheme(lanLightTheme())
+	case "深色":
+		a.ctx.SetTheme(lanDarkTheme())
+	default:
+		a.ctx.SetThemes(lanLightTheme(), lanDarkTheme())
+	}
+}
+
 func (a *App) SetThemeMode(mode string) {
 	a.themeMode.Set(mode)
 	switch mode {
 	case "浅色":
-		mygo.Theme.SetSource(mygo.ThemeLight)
 		a.darkIconState.Set(false)
+		mygo.Theme.SetSource(mygo.ThemeLight)
 	case "深色":
-		mygo.Theme.SetSource(mygo.ThemeDark)
 		a.darkIconState.Set(true)
+		mygo.Theme.SetSource(mygo.ThemeDark)
 	default:
 		mygo.Theme.SetSource(mygo.ThemeSystem)
 	}
+	a.applyViewTheme()
 }
 
 func (a *App) ToggleDarkQuick(dark bool) {

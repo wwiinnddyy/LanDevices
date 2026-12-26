@@ -13,7 +13,7 @@ import (
 )
 
 func (a *App) cleanerPage() {
-	ui.Column().BaseStyle(colBase, s.Gap(16), s.Padding(20, 24)).Style(fillW).Children(func() {
+	ui.Column().BaseStyle(colBase, s.Gap(16)).Style(fillW).Children(func() {
 		a.cleanerHero()
 		a.cleanerToolbar()
 		a.cleanerList()
@@ -21,7 +21,7 @@ func (a *App) cleanerPage() {
 }
 
 func (a *App) cleanerHero() {
-	kit.Card().BaseStyle(s.Direction(s.Horizontal), s.Align(s.Center), s.Gap(24), s.Padding(22)).Style(fillW).Children(func() {
+	floatHeroCard().BaseStyle(s.Direction(s.Horizontal), s.Align(s.Center), s.Gap(24), s.Padding(24)).Style(fillW).Children(func() {
 		ui.Column().BaseStyle(colBase, s.Gap(4)).Style(s.Width(210), noShrink).Children(func() {
 			kit.Muted(func() string {
 				switch a.cleanPhase.Get() {
@@ -117,7 +117,7 @@ func (a *App) cleanerHero() {
 }
 
 func (a *App) cleanerToolbar() {
-	kit.Card().BaseStyle(rowBase, s.Gap(10), s.Padding(10, 16)).Style(fillW).Children(func() {
+	floatCard().BaseStyle(rowBase, s.Gap(10), s.Padding(10, 16)).Style(fillW).Children(func() {
 		kit.Muted(func() string {
 			return fmt.Sprintf("已勾选 %d / %d 类清理项", a.cleanSelCount.Get(), len(a.cleanItems.Get()))
 		}).Style(s.FontSize(kit.Rem(0.84)), flexGrow)
@@ -128,7 +128,7 @@ func (a *App) cleanerToolbar() {
 }
 
 func (a *App) cleanerList() {
-	kit.Card().Style(fillW).Children(func() {
+	floatCard().Style(fillW).Children(func() {
 		kit.CardHead("trash-2", "平台适配清理项（"+a.cleaner.PlatformName()+"）", func() {
 			kit.Chip("安全防误删", s.Palette.Success)
 		})

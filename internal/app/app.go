@@ -2,17 +2,21 @@ package app
 
 import (
 	"github.com/ELY-Open-Source/CrychicUI/button"
-	"github.com/ELY-Open-Source/CrychicUI/display"
 	"github.com/ELY-Open-Source/CrychicUI/icon"
 	"github.com/ELY-Open-Source/CrychicUI/kit"
 	"github.com/ELY-Open-Source/CrychicUI/layout"
-	"github.com/ELY-Open-Source/CrychicUI/navigation"
 	"github.com/ELY-Open-Source/CrychicUI/sound"
 	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 )
 
-var navItems = []navigation.NavItem{
+type tabItem struct {
+	ID    string
+	Label string
+	Icon  string
+}
+
+var navItems = []tabItem{
 	{ID: PageOverview, Label: "安全体检", Icon: "shield-check"},
 	{ID: PageCleaner, Label: "垃圾清理", Icon: "trash-2"},
 	{ID: PageDevice, Label: "本机信息", Icon: "laptop"},
@@ -22,93 +26,78 @@ var navItems = []navigation.NavItem{
 	{ID: PageSettings, Label: "系统设置", Icon: "settings"},
 }
 
-func pageMeta(id string) (title, desc string) {
-	switch id {
-	case PageCleaner:
-		return "垃圾清理", "按当前操作系统安全扫描并清理本地临时文件与缓存"
-	case PageDevice:
-		return "本机信息", "查看当前终端硬件、存储空间与集控接入状态"
-	case PagePolicies:
-		return "防护中心", "管理本机防护项与预留的集控安全基线规则"
-	case PageUpdates:
-		return "软件与更新", "检查客户端组件与垃圾识别规则更新"
-	case PageLogs:
-		return "操作日志", "追踪本机垃圾扫描、清理释放与安全体检记录"
-	case PageSettings:
-		return "系统设置", "调整外观主题、交互音效与集控服务端接入配置"
-	default:
-		return "安全体检", "阑山设备客户端 · 一键体检、垃圾清理与本机防护"
-	}
-}
+type tabMatch struct{ of *int }
 
-// View builds the full LanDevices client shell.
+// View builds the floating, card-based LanDevices client shell with a top floating tab bar.
 func (a *App) View() {
 	a.ctx = ui.Current()
-	ui.Box().BaseStyle(s.Direction(s.Horizontal)).Style(filled, s.Background(s.Palette.Surface)).Children(func() {
-		a.sidebar()
-		ui.Column().BaseStyle(colBase).Style(flexGrow, s.Height(s.Fill), s.Overflow(s.Clip)).Children(func() {
-			a.topBar()
-			a.noticeStrip()
-			layout.ScrollArea(func() {
-				ui.DynamicOn(a.activePage.Get, func(page string) {
-					switch page {
-					case PageCleaner:
-						a.cleanerPage()
-					case PageDevice:
-						a.devicePage()
-					case PagePolicies:
-						a.policiesPage()
-					case PageUpdates:
-						a.updatesPage()
-					case PageLogs:
-						a.logsPage()
-					case PageSettings:
-						a.settingsPage()
-					default:
-						a.overviewPage()
-					}
+	a.applyViewTheme()
+
+	ui.Box().BaseStyle(colBase).Style(
+		filled,
+		ui.GradientFill(ui.LinearGradient{From: backdropFrom, To: backdropTo, Angle: 140}),
+	).Children(func() {
+		a.floatingHeader()
+		a.noticeStrip()
+		layout.ScrollArea(func() {
+			ui.Column().BaseStyle(colBase, s.Align(s.Center)).Style(fillW, s.Padding(6, 24, 28, 24)).Children(func() {
+				ui.Column().BaseStyle(colBase).Style(fillW, s.MaxWidth(1160)).Children(func() {
+					ui.DynamicOn(a.activePage.Get, func(page string) {
+						switch page {
+						case PageCleaner:
+							a.cleanerPage()
+						case PageDevice:
+							a.devicePage()
+						case PagePolicies:
+							a.policiesPage()
+						case PageUpdates:
+							a.updatesPage()
+						case PageLogs:
+							a.logsPage()
+						case PageSettings:
+							a.settingsPage()
+						default:
+							a.overviewPage()
+						}
+					})
 				})
-			}).Style(flexGrow, s.Height(s.Fill))
-		})
+			})
+		}).Style(flexGrow, fillW)
 	})
 }
 
-func (a *App) sidebar() {
-	ui.Column().BaseStyle(colBase, s.Width(228)).Style(
-		s.Height(s.Fill),
-		noShrink,
-		s.Background(s.Palette.Background),
-		s.BorderWidth(0, 1, 0, 0),
-		s.BorderColor(s.Palette.Border),
-	).Children(func() {
-		ui.Box().BaseStyle(rowBase, s.Gap(10), s.Padding(16, 16, 12, 16)).Style(fillW).Children(func() {
-			ui.Box().BaseStyle(rowBase, s.Justify(s.Center), s.Size(34, 34), noShrink).Style(
-				s.Radius(kit.Radius(1)),
-				s.Background(s.Palette.Accent),
-				s.TextColor(s.Palette.AccentText),
-			).Children(func() {
-				ui.Icon(icon.Must("shield-check")).Style(iconSm)
-			})
-			ui.Column().BaseStyle(colBase, s.Gap(1)).Style(flexGrow).Children(func() {
-				ui.Text("阑山设备").Style(bold, s.FontSize(kit.Rem(0.98)), single)
-				kit.Muted("LanDevices 客户端").Style(s.FontSize(kit.Rem(0.72)), single)
-			})
-		})
+func (a *App) floatingHeader() {
+	pillLook := s.Of(
+		s.Radius(999),
+		s.Background(floatBarBg),
+		s.BorderWidth(1),
+		s.BorderColor(s.Palette.Border.Alpha(0.85)),
+		s.Shadow(floatBarShadow),
+	)
 
-		ui.ScrollView().Style(flexGrow, fillW).Children(func() {
-			navigation.SideNav("主导航", navItems, a.activePage)
-		})
-
-		ui.Column().BaseStyle(colBase, s.Gap(10), s.Padding(12, 16)).Style(
-			fillW,
-			s.BorderWidth(1, 0, 0, 0),
-			s.BorderColor(s.Palette.Border),
-		).Children(func() {
-			ui.Box().BaseStyle(rowBase, s.Gap(8)).Style(fillW).Children(func() {
-				kit.Muted(func() string { return a.hostInfo.Get().PlatformName }).Style(s.FontSize(kit.Rem(0.74)), flexGrow, single)
-				kit.Chip("未接集控", s.Palette.TextMuted)
+	ui.Box().BaseStyle(rowBase, s.Justify(s.Center), s.Padding(14, 24, 10, 24)).Style(fillW, noShrink).Children(func() {
+		ui.Box().BaseStyle(rowBase, s.Gap(12)).Style(fillW, s.MaxWidth(1160)).Children(func() {
+			// Left floating brand pill
+			ui.Box().BaseStyle(rowBase, s.Gap(8), s.Padding(5, 14, 5, 6)).Style(pillLook, noShrink).Children(func() {
+				ui.Box().BaseStyle(rowBase, s.Justify(s.Center), s.Size(30, 30), noShrink).Style(
+					s.Radius(999),
+					s.Background(s.Palette.Accent),
+					s.TextColor(s.Palette.AccentText),
+				).Children(func() {
+					ui.Icon(icon.Must("shield-check")).Style(iconSm)
+				})
+				ui.Text("阑山设备").Style(bold, s.FontSize(kit.Rem(0.94)), single)
 			})
-			ui.Box().BaseStyle(rowBase, s.Gap(6)).Style(fillW).Children(func() {
+
+			ui.Box().Style(flexGrow)
+
+			// Center floating pill tab bar
+			a.floatingTabBar(pillLook)
+
+			ui.Box().Style(flexGrow)
+
+			// Right floating utility pill
+			ui.Box().BaseStyle(rowBase, s.Gap(4), s.Padding(4, 6)).Style(pillLook, noShrink).Children(func() {
 				tg := button.ThemeToggle(a.darkIconState, button.ThemeToggleOptions{Label: "切换明暗主题"})
 				tg.OnChange(func() {
 					a.ToggleDarkQuick(a.darkIconState.Peek())
@@ -133,50 +122,62 @@ func (a *App) sidebar() {
 						}
 					})
 				})
-				ui.Box().Style(flexGrow)
-				kit.Muted("v0.1.0").Style(s.FontSize(kit.Rem(0.74)))
 			})
 		})
 	})
 }
 
-func (a *App) topBar() {
-	ui.Box().BaseStyle(rowBase, s.Gap(12), s.Padding(0, 24), s.Height(62)).Style(
-		fillW,
-		noShrink,
-		s.Background(s.Palette.Background),
-		s.BorderWidth(0, 0, 1, 0),
-		s.BorderColor(s.Palette.Border),
-	).Children(func() {
-		ui.Column().BaseStyle(colBase, s.Gap(2)).Style(flexGrow).Children(func() {
-			ui.Text(func() string {
-				t, _ := pageMeta(a.activePage.Get())
-				return t
-			}).Style(bold, s.FontSize(kit.Rem(1.12)), single)
-			kit.Muted(func() string {
-				_, d := pageMeta(a.activePage.Get())
-				return d
-			}).Style(s.FontSize(kit.Rem(0.78)), single)
-		})
-		display.StatusBadge("本地独立模式", true)
-		ui.Show(func() bool { return a.activePage.Get() != PageCleaner }, func() {
-			button.Soft("垃圾清理", func() { a.activePage.Set(PageCleaner) })
-		})
+func (a *App) floatingTabBar(pillLook s.Attr) {
+	slide := ui.Animate(&ui.Transition{Animation: ui.Snappy, Match: tabMatch{new(int)}})
+	cover := s.Of(s.Position(s.Absolute), s.Insets(0))
+	ui.Box().BaseStyle(rowBase, s.Gap(2), s.Padding(4)).Style(pillLook, noShrink).FocusGroup(ui.Horizontal).Label("主导航").Children(func() {
+		for _, it := range navItems {
+			id := it.ID
+			on := func() bool { return a.activePage.Get() == id }
+			b := kit.Press(ui.ButtonBase().Label(it.Label).Checked(on).BaseStyle(rowBase, s.Justify(s.Center)).Style(
+				s.Radius(999),
+				s.TextColor(s.Palette.TextMuted),
+				s.Hover(s.TextColor(s.Palette.Text), s.Background(s.Palette.SurfaceHover.Alpha(0.7))),
+				s.Checked(s.TextColor(s.Palette.Accent)),
+			))
+			kit.OnClick(b, sound.Select, func() {
+				if a.activePage.Peek() != id {
+					a.activePage.Set(id)
+				}
+			}).Children(func() {
+				ui.Show(on, func() {
+					ui.Box().Style(cover, slide, s.Radius(999), s.Background(s.Palette.Accent.Alpha(0.14)))
+				})
+				ui.Box().BaseStyle(rowBase, s.Gap(5), s.Padding(6, 11)).Children(func() {
+					ui.Icon(icon.Must(it.Icon)).Style(iconXs)
+					ui.Text(it.Label).Style(s.FontSize(kit.Rem(0.84)), s.FontWeight(func() s.Weight {
+						if on() {
+							return s.Bold
+						}
+						return s.Regular
+					}), single)
+				})
+			})
+		}
 	})
 }
 
 func (a *App) noticeStrip() {
 	ui.Show(func() bool { return a.notice.Get() != "" }, func() {
-		ui.Box().BaseStyle(rowBase, s.Gap(10), s.Padding(8, 24)).Style(
-			fillW,
-			noShrink,
-			s.Background(func() s.Color { return logLevelColor(a.noticeKind.Get()).Alpha(0.1) }),
-			s.BorderWidth(0, 0, 1, 0),
-			s.BorderColor(func() s.Color { return logLevelColor(a.noticeKind.Get()).Alpha(0.3) }),
-		).Children(func() {
-			ui.Box().BaseStyle(dotBase).Style(s.Radius(999), s.Background(func() s.Color { return logLevelColor(a.noticeKind.Get()) }))
-			ui.Text(a.notice.Get).Style(s.FontSize(kit.Rem(0.84)), flexGrow, single)
-			button.Ghost("关闭", func() { a.notice.Set("") })
+		ui.Box().BaseStyle(rowBase, s.Justify(s.Center), s.Padding(0, 24, 8, 24)).Style(fillW, noShrink).Children(func() {
+			ui.Box().BaseStyle(rowBase, s.Gap(10), s.Padding(8, 16)).Style(
+				fillW,
+				s.MaxWidth(1160),
+				s.Radius(kit.Radius(1.2)),
+				s.Background(floatBarBg),
+				s.BorderWidth(1),
+				s.BorderColor(func() s.Color { return logLevelColor(a.noticeKind.Get()).Alpha(0.35) }),
+				s.Shadow(cardShadow),
+			).Children(func() {
+				ui.Box().BaseStyle(dotBase).Style(s.Radius(999), s.Background(func() s.Color { return logLevelColor(a.noticeKind.Get()) }))
+				ui.Text(a.notice.Get).Style(s.FontSize(kit.Rem(0.84)), flexGrow, single)
+				button.Ghost("关闭", func() { a.notice.Set("") })
+			})
 		})
 	})
 }

@@ -13,8 +13,8 @@ import (
 )
 
 func (a *App) logsPage() {
-	ui.Column().BaseStyle(colBase, s.Gap(16), s.Padding(20, 24)).Style(fillW).Children(func() {
-		kit.Card().BaseStyle(rowBase, s.Gap(12), s.Padding(12, 16)).Style(fillW).Children(func() {
+	ui.Column().BaseStyle(colBase, s.Gap(16)).Style(fillW).Children(func() {
+		floatHeroCard().BaseStyle(rowBase, s.Gap(12), s.Padding(12, 16)).Style(fillW).Children(func() {
 			ui.Box().BaseStyle(s.Width(260)).Style(noShrink).Children(func() {
 				input.SearchInput(a.logQuery, input.SearchInputOptions{Placeholder: "搜索事件或目标…"})
 			})
@@ -23,7 +23,7 @@ func (a *App) logsPage() {
 			button.Ghost("清空日志", a.ClearLogs)
 		})
 
-		kit.Card().Style(fillW).Children(func() {
+		floatCard().Style(fillW).Children(func() {
 			kit.CardHead("file-text", "本机操作与清理日志", func() {
 				kit.Muted(func() string {
 					return fmt.Sprintf("共 %d 条记录", len(a.filteredLogs.Get()))

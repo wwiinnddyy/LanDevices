@@ -11,8 +11,8 @@ import (
 )
 
 func (a *App) updatesPage() {
-	ui.Column().BaseStyle(colBase, s.Gap(16), s.Padding(20, 24)).Style(fillW).Children(func() {
-		kit.Card().BaseStyle(rowBase, s.Gap(12), s.Padding(14, 16)).Style(fillW).Children(func() {
+	ui.Column().BaseStyle(colBase, s.Gap(16)).Style(fillW).Children(func() {
+		floatHeroCard().BaseStyle(rowBase, s.Gap(12), s.Padding(16, 20)).Style(fillW).Children(func() {
 			ui.Column().BaseStyle(colBase, s.Gap(2)).Style(flexGrow).Children(func() {
 				ui.Text(func() string {
 					if n := a.pendingUpdates.Get(); n > 0 {
@@ -30,7 +30,7 @@ func (a *App) updatesPage() {
 		ui.Column().BaseStyle(colBase, s.Gap(12)).Style(fillW).Children(func() {
 			ui.For(a.updates.Get, func(u UpdateItem) string { return u.ID }, func(u UpdateItem) {
 				id := u.ID
-				kit.Card().BaseStyle(cardPadBase, s.Gap(10)).Style(fillW).Children(func() {
+				kit.Lift(floatCard()).BaseStyle(cardPadBase, s.Gap(10)).Style(fillW).Children(func() {
 					ui.Box().BaseStyle(rowBase, s.Gap(12)).Style(fillW).Children(func() {
 						iconTile(u.Icon, severityColor(u.Severity))
 						ui.Column().BaseStyle(colBase, s.Gap(2)).Style(flexGrow).Children(func() {

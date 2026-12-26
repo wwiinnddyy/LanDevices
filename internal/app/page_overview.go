@@ -16,7 +16,7 @@ import (
 )
 
 func (a *App) overviewPage() {
-	ui.Column().BaseStyle(colBase, s.Gap(16), s.Padding(20, 24)).Style(fillW).Children(func() {
+	ui.Column().BaseStyle(colBase, s.Gap(16)).Style(fillW).Children(func() {
 		a.overviewHero()
 		a.overviewKPIs()
 		ui.Box().BaseStyle(s.Direction(s.Horizontal), s.Align(s.Start), s.Gap(16)).Style(fillW).Children(func() {
@@ -32,7 +32,7 @@ func (a *App) overviewPage() {
 }
 
 func (a *App) overviewHero() {
-	kit.Card().BaseStyle(s.Direction(s.Horizontal), s.Align(s.Center), s.Gap(20), s.Padding(20)).Style(fillW).Children(func() {
+	floatHeroCard().BaseStyle(s.Direction(s.Horizontal), s.Align(s.Center), s.Gap(20), s.Padding(22)).Style(fillW).Children(func() {
 		ui.Box().BaseStyle(s.Width(272)).Style(noShrink).Children(func() {
 			dashboard.HealthRing(func() float64 { return float64(a.healthScore.Get()) }, dashboard.HealthRingOptions{
 				Label: "本机健康评分",
@@ -150,7 +150,7 @@ func (a *App) overviewKPIs() {
 }
 
 func (a *App) overviewChecksCard() {
-	kit.Card().Style(fillW).Children(func() {
+	floatCard().Style(fillW).Children(func() {
 		kit.CardHead("shield-check", "本机体检项目", func() {
 			kit.Chip(func() string {
 				if n := a.issueCount.Get(); n > 0 {
@@ -191,7 +191,7 @@ func (a *App) overviewChecksCard() {
 
 func (a *App) overviewLocalCard() {
 	info := a.hostInfo.Get
-	kit.Card().Style(fillW).Children(func() {
+	floatCard().Style(fillW).Children(func() {
 		kit.CardHead("laptop", "本机资源状态", func() {
 			button.Ghost("详情", func() { a.activePage.Set(PageDevice) })
 		})
@@ -210,7 +210,7 @@ func (a *App) overviewLocalCard() {
 }
 
 func (a *App) overviewRecentLogs() {
-	kit.Card().Style(fillW).Children(func() {
+	floatCard().Style(fillW).Children(func() {
 		kit.CardHead("activity", "最近记录", func() {
 			button.Ghost("查看全部", func() { a.activePage.Set(PageLogs) })
 		})

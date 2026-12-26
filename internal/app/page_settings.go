@@ -10,8 +10,8 @@ import (
 )
 
 func (a *App) settingsPage() {
-	ui.Column().BaseStyle(colBase, s.Gap(16), s.Padding(20, 24)).Style(fillW, s.MaxWidth(820)).Children(func() {
-		kit.Card().Style(fillW).Children(func() {
+	ui.Column().BaseStyle(colBase, s.Gap(16)).Style(fillW, s.MaxWidth(840), s.AlignSelf(s.Center)).Children(func() {
+		floatCard().Style(fillW).Children(func() {
 			kit.CardHead("settings", "外观与交互", nil)
 			ui.Column().BaseStyle(colBase, s.Gap(16), s.Padding(16)).Style(fillW).Children(func() {
 				ui.Box().BaseStyle(rowBase, s.Gap(12)).Style(fillW).Children(func() {
@@ -47,7 +47,7 @@ func (a *App) settingsPage() {
 			})
 		})
 
-		kit.Card().Style(fillW).Children(func() {
+		floatCard().Style(fillW).Children(func() {
 			kit.CardHead("globe", "集控服务端接入（客户端预留）", nil)
 			ui.Column().BaseStyle(colBase, s.Gap(14), s.Padding(16)).Style(fillW).Children(func() {
 				ui.Box().BaseStyle(rowBase, s.Gap(12)).Style(fillW).Children(func() {
@@ -89,7 +89,7 @@ func (a *App) settingsPage() {
 			})
 		})
 
-		kit.Card().Style(fillW).Children(func() {
+		floatCard().Style(fillW).Children(func() {
 			kit.CardHead("info", "关于阑山设备客户端", nil)
 			ui.Column().BaseStyle(colBase, s.Gap(8), s.Padding(16)).Style(fillW).Children(func() {
 				display.KeyValue("应用名称", "阑山设备 (LanDevices) 客户端")
