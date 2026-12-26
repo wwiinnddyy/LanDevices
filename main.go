@@ -3,32 +3,22 @@ package main
 import (
 	"log"
 
-	"github.com/ELY-Open-Source/CrychicUI/layout"
-	"github.com/ELY-Open-Source/CrychicUI/typography"
 	"github.com/egoist/mygo"
-	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
+	"github.com/wwiinnddyy/LanDevices/internal/app"
 )
 
-func view() {
-	layout.Centered(func() {
-		layout.Stack(2.0, func() {
-			typography.Display("阑山设备")
-			typography.Caption("LanDevices")
-		}).Style(s.Align(s.Center))
-	})
-}
-
 func main() {
+	console := app.New()
 	mygo.App.WhenReady(func() {
 		mygo.NewWindow(mygo.WindowOptions{
 			Title:     "阑山设备",
-			Width:     960,
-			Height:    640,
-			MinWidth:  480,
-			MinHeight: 360,
+			Width:     1200,
+			Height:    780,
+			MinWidth:  960,
+			MinHeight: 640,
 			StateKey:  "main",
-			Content:   ui.View(view),
+			Content:   ui.View(console.View),
 		})
 	})
 	if err := mygo.App.Run(); err != nil {

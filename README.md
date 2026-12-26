@@ -1,6 +1,17 @@
 # 阑山设备 (LanDevices)
 
-基于 [MyGo](https://github.com/egoist/mygo) 原生 UI 与 [CrychicUI](https://github.com/ELY-Open-Source/CrychicUI) 组件库开发的纯 Go 跨平台桌面应用。
+基于 [MyGo](https://github.com/egoist/mygo) 原生 UI 与 [CrychicUI](https://github.com/ELY-Open-Source/CrychicUI) 组件库开发的设备集中管控桌面应用（纯 Go，无 WebView / 无 CGO）。
+
+## 功能模块
+
+- **安全体检**：健康评分环、一键体检扫描动画、一键修复风险项、核心 KPI 指标、终端类型分布与最近动态
+- **设备终端**：受控设备搜索/状态筛选、主从详情面板、CPU/内存/磁盘占用条、远程模拟指令（体检、锁屏、推送补丁、复制 IP、重启）
+- **防护策略**：安全基线/外设管控/审计策略开关编排与保存下发
+- **软件与补丁**：高危/重要/常规补丁分级列表与模拟分发进度
+- **操作日志**：按分类与关键词筛选操作及安全审计记录
+- **系统设置**：浅色/深色/跟随系统主题切换、CrychicUI 合成音效开关与音量调节、集控服务地址占位配置
+
+> 当前版本使用本地模拟集群数据（列表首条读取真实本机主机名、系统架构与 CPU 核心数），后续可直接接入真实集控服务端 API。
 
 ## 环境要求
 
