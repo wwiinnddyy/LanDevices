@@ -1845,23 +1845,27 @@ func (a *App) ClearLogs() {
 	a.showNotice(LogInfo, "已清空当前会话操作日志")
 }
 
-func (a *App) applyThemeTo(ctx *ui.Context) {
+func (a *App) applyThemeTo(ctx *ui.Context, transparentRoot bool) {
 	if ctx == nil {
 		return
 	}
+	light, dark := lanLightTheme(), lanDarkTheme()
+	if transparentRoot {
+		light, dark = usbLightTheme(), usbDarkTheme()
+	}
 	switch a.themeMode.Peek() {
 	case "浅色":
-		ctx.SetTheme(lanLightTheme())
+		ctx.SetTheme(light)
 	case "深色":
-		ctx.SetTheme(lanDarkTheme())
+		ctx.SetTheme(dark)
 	default:
-		ctx.SetThemes(lanLightTheme(), lanDarkTheme())
+		ctx.SetThemes(light, dark)
 	}
 }
 
 func (a *App) applyViewTheme() {
-	a.applyThemeTo(a.ctx)
-	a.applyThemeTo(a.usbCtx)
+	a.applyThemeTo(a.ctx, false)
+	a.applyThemeTo(a.usbCtx, true)
 }
 
 func (a *App) SetThemeMode(mode string) {

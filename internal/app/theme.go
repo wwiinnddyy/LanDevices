@@ -20,9 +20,20 @@ var (
 )
 
 var (
-	lightThemeCache = buildLightTheme()
-	darkThemeCache  = buildDarkTheme()
+	lightThemeCache            = buildLightTheme()
+	darkThemeCache             = buildDarkTheme()
+	transparentLightThemeCache = withTransparentRoot(lightThemeCache)
+	transparentDarkThemeCache  = withTransparentRoot(darkThemeCache)
 )
+
+func withTransparentRoot(base *ui.Theme) *ui.Theme {
+	cp := *base
+	// MyGo paints the window's root element with Theme.Background; setting it
+	// transparent lets standalone rounded floating panels show the desktop
+	// through instead of drawing an opaque rectangle behind the shadow gutter.
+	cp.Background = s.Transparent
+	return &cp
+}
 
 func buildLightTheme() *ui.Theme {
 	t := ui.LightTheme()
@@ -83,3 +94,7 @@ func lanLightTheme() *ui.Theme { return lightThemeCache }
 
 // lanDarkTheme returns the monochrome + sky-blue dark theme.
 func lanDarkTheme() *ui.Theme { return darkThemeCache }
+
+// usbLightTheme / usbDarkTheme keep the root surface transparent for the standalone floating popup window.
+func usbLightTheme() *ui.Theme { return transparentLightThemeCache }
+func usbDarkTheme() *ui.Theme  { return transparentDarkThemeCache }

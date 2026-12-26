@@ -297,6 +297,23 @@ func TestLanDevicesClientFlows(t *testing.T) {
 	if !ptt.HasText("示例 U 盘 (E:)") || !ptt.HasText("关闭U盘弹窗") || !ptt.HasText("安全查杀") {
 		t.Fatalf("standalone usb popup window missing expected content; texts=%q", ptt.Texts())
 	}
+	// Verify true per-pixel transparency outside the rounded card in both light and dark modes.
+	for _, dark := range []bool{false, true} {
+		ptt.SetDark(dark)
+		ptt.Frame()
+		img := ptt.Image()
+		b := img.Bounds()
+		for _, pt := range [][2]int{{b.Min.X, b.Min.Y}, {b.Max.X - 1, b.Min.Y}, {b.Min.X, b.Max.Y - 1}, {b.Max.X - 1, b.Max.Y - 1}} {
+			if a := img.RGBAAt(pt[0], pt[1]).A; a != 0 {
+				t.Fatalf("usb popup dark=%v corner (%d,%d) alpha=%d, want 0 (transparent background)", dark, pt[0], pt[1], a)
+			}
+		}
+		if a := img.RGBAAt(b.Dx()/2, b.Dy()/2).A; a != 255 {
+			t.Fatalf("usb popup dark=%v card center alpha=%d, want 255 (opaque card)", dark, a)
+		}
+	}
+	ptt.SetDark(false)
+	ptt.Frame()
 	if err := ptt.Click("关闭U盘弹窗"); err != nil {
 		t.Fatalf("close standalone usb popup: %v", err)
 	}

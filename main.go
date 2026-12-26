@@ -57,7 +57,6 @@ func main() {
 					Position:        &mygo.Point{X: x, Y: y},
 					Frameless:       true,
 					Transparent:     true,
-					BackgroundColor: "#00000000",
 					CornerRadius:    0,
 					DisableShadow:   true,
 					DisableResize:   true,

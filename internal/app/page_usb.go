@@ -169,7 +169,7 @@ func formatDriveTag(mountPath string) string {
 func (a *App) USBPopupView() {
 	if cur := ui.Current(); cur != a.usbCtx {
 		a.usbCtx = cur
-		a.applyThemeTo(cur)
+		a.applyThemeTo(cur, true)
 	}
 
 	popupBg := s.LightDark(s.Hex("#FFFFFF"), s.Hex("#181B22"))
