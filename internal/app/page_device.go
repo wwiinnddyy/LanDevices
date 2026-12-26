@@ -5,20 +5,37 @@ import (
 	"math"
 	"slices"
 	"sort"
+	"strings"
 
 	"github.com/ELY-Open-Source/CrychicUI/button"
 	"github.com/ELY-Open-Source/CrychicUI/choice"
 	"github.com/ELY-Open-Source/CrychicUI/display"
 	"github.com/ELY-Open-Source/CrychicUI/feedback"
+	"github.com/ELY-Open-Source/CrychicUI/input"
 	"github.com/ELY-Open-Source/CrychicUI/kit"
+	"github.com/ELY-Open-Source/CrychicUI/overlay"
 	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 	"github.com/wwiinnddyy/LanDevices/internal/cleaner"
 	"github.com/wwiinnddyy/LanDevices/internal/sysinfo"
+	"github.com/wwiinnddyy/LanDevices/internal/sysops"
 )
 
 func (a *App) devicePage() {
 	info := a.hostInfo.Get
+	overlay.DangerDialog(
+		"确认结束进程？",
+		func() string {
+			return fmt.Sprintf("即将强制结束 %s（PID %d），未保存的工作可能丢失。", a.killTargetName.Get(), a.killTargetPID.Get())
+		},
+		a.killConfirmOpen,
+		overlay.DangerDialogOptions{
+			Cancel:   "取消",
+			Confirm:  "结束进程",
+			OnAction: func(_ string) { a.ConfirmKillProcess() },
+		},
+	)
+
 	ui.Column().BaseStyle(colBase, s.Gap(18), s.Padding(12, 0, 8, 0)).Style(fillW).Children(func() {
 		// Clean open header
 		ui.Box().BaseStyle(rowBase, s.Gap(16), s.Padding(6, 6, 4, 6)).Style(fillW).Children(func() {
@@ -39,13 +56,43 @@ func (a *App) devicePage() {
 					return fmt.Sprintf("%s · %s · %d 核 · 运行 %s", d.Hostname, d.PlatformName, d.CPUCount, sysinfo.FormatUptime(d.Uptime))
 				}).Style(s.FontSize(kit.Rem(0.84)))
 			})
+			seg := choice.Segments("设备运维视图", []string{"实时监控", "启动项管理", "已安装软件"}, a.devTab)
+			seg.OnChange(func() { a.EnsureDevTabData(a.devTab.Peek()) })
+			button.RefreshButton("刷新", a.refreshingInfo.Get, func() {
+				switch a.devTab.Peek() {
+				case "启动项管理":
+					a.RefreshStartupItems()
+				case "已安装软件":
+					a.RefreshSoftware()
+				default:
+					a.RefreshHostInfo()
+				}
+			})
+		})
+
+		ui.DynamicOn(a.devTab.Get, func(tab string) {
+			switch tab {
+			case "启动项管理":
+				a.deviceStartupPanel()
+			case "已安装软件":
+				a.deviceSoftwarePanel()
+			default:
+				a.deviceMonitorPanel()
+			}
+		})
+	})
+}
+
+func (a *App) deviceMonitorPanel() {
+	info := a.hostInfo.Get
+	ui.Column().BaseStyle(colBase, s.Gap(18)).Style(fillW).Children(func() {
+		ui.Box().BaseStyle(rowBase, s.Justify(s.End), s.Gap(10)).Style(fillW).Children(func() {
 			button.Outline(func() string {
 				if a.perfRunning.Get() {
 					return "暂停采样"
 				}
 				return "继续采样"
 			}, a.TogglePerfSampling)
-			button.RefreshButton("刷新", a.refreshingInfo.Get, a.RefreshHostInfo)
 			button.Solid("垃圾清理", func() { a.activePage.Set(PageCleaner) })
 		})
 
@@ -325,6 +372,130 @@ func (a *App) perfProcessCard() {
 						ui.Box().Style(flexGrow)
 						kit.Numeric(fmt.Sprintf("CPU %.1f%%", p.CPUPct)).Style(s.FontSize(kit.Rem(0.8)), s.Width(86), noShrink)
 						kit.Numeric(cleaner.FormatBytes(int64(p.MemBytes))).Style(bold, s.FontSize(kit.Rem(0.82)), s.Width(82), noShrink)
+						if !sysops.IsProtectedProcess(int(p.PID), p.Name) {
+							proc := p
+							button.Ghost("结束", func() { a.RequestKillProcess(int(proc.PID), proc.Name) }).Label("结束进程 " + proc.Name)
+						} else {
+							kit.Muted("保护").Style(s.FontSize(kit.Rem(0.72)), s.Width(48), noShrink)
+						}
+					})
+				}
+			})
+		})
+	})
+}
+
+func (a *App) deviceStartupPanel() {
+	floatCard().Style(fillW).Children(func() {
+		kit.CardHead("zap", "开机启动项管理", func() {
+			ui.Box().BaseStyle(s.Width(220)).Style(noShrink).Children(func() {
+				input.SearchInput(a.startupQuery, input.SearchInputOptions{Placeholder: "搜索名称或命令…"})
+			})
+			kit.Muted(func() string {
+				return fmt.Sprintf("共 %d 项", len(a.startupItems.Get()))
+			}).Style(s.FontSize(kit.Rem(0.78)), noShrink)
+		})
+		ui.DynamicOn(func() string {
+			items := a.startupItems.Get()
+			return fmt.Sprintf("%s|%d|%v", a.startupQuery.Get(), len(items), items)
+		}, func(_ string) {
+			q := strings.ToLower(strings.TrimSpace(a.startupQuery.Peek()))
+			var shown []sysops.StartupItem
+			for _, it := range a.startupItems.Peek() {
+				if q != "" && !strings.Contains(strings.ToLower(it.Name), q) && !strings.Contains(strings.ToLower(it.Command), q) {
+					continue
+				}
+				shown = append(shown, it)
+			}
+			if len(shown) == 0 {
+				ui.Box().BaseStyle(s.Padding(20)).Style(fillW).Children(func() {
+					kit.Muted("暂未发现匹配的开机启动项。").Style(s.FontSize(kit.Rem(0.84)))
+				})
+				return
+			}
+			ui.Column().BaseStyle(colBase, s.Gap(8), s.Padding(12, 16, 16, 16)).Style(fillW).Children(func() {
+				for _, it := range shown {
+					item := it
+					on := ui.NewSignal(item.Enabled)
+					ui.Box().BaseStyle(rowBase, s.Gap(12), s.Padding(10, 12)).Style(
+						fillW,
+						s.Radius(kit.Radius(0.9)),
+						s.Background(s.Palette.Surface.Alpha(0.6)),
+						s.BorderWidth(1),
+						s.BorderColor(s.Palette.Border),
+					).Children(func() {
+						ui.Column().BaseStyle(colBase, s.Gap(2)).Style(flexGrow, s.MinWidth(0)).Children(func() {
+							ui.Box().BaseStyle(rowBase, s.Gap(8)).Children(func() {
+								ui.Text(item.Name).Style(bold, s.FontSize(kit.Rem(0.9)), single)
+								kit.Chip(item.Location, func() s.Color {
+									if item.Writable {
+										return s.Palette.Accent
+									}
+									return s.Palette.TextMuted
+								}())
+								if !item.Enabled {
+									kit.Chip("已禁用", s.Palette.Warning)
+								}
+							})
+							kit.Muted(item.Command).Style(s.FontSize(kit.Rem(0.74)), single)
+						})
+						if item.Writable {
+							cleanSwitch("开关启动项 "+item.Name, on, func() {
+								a.ToggleStartupItem(item, on.Peek())
+							})
+						} else {
+							kit.Muted("全局只读").Style(s.FontSize(kit.Rem(0.76)), noShrink)
+						}
+					})
+				}
+			})
+		})
+	})
+}
+
+func (a *App) deviceSoftwarePanel() {
+	floatCard().Style(fillW).Children(func() {
+		kit.CardHead("package", "已安装软件清单", func() {
+			ui.Box().BaseStyle(s.Width(220)).Style(noShrink).Children(func() {
+				input.SearchInput(a.softwareQuery, input.SearchInputOptions{Placeholder: "搜索软件或发布者…"})
+			})
+			kit.Muted(func() string {
+				return fmt.Sprintf("共 %d 款", len(a.softwareItems.Get()))
+			}).Style(s.FontSize(kit.Rem(0.78)), noShrink)
+			button.Outline("导出清单", a.ExportSoftware)
+		})
+		ui.DynamicOn(func() string {
+			items := a.softwareItems.Get()
+			return fmt.Sprintf("%s|%d", a.softwareQuery.Get(), len(items))
+		}, func(_ string) {
+			q := strings.ToLower(strings.TrimSpace(a.softwareQuery.Peek()))
+			var shown []sysops.SoftwareItem
+			for _, it := range a.softwareItems.Peek() {
+				if q != "" && !strings.Contains(strings.ToLower(it.Name), q) && !strings.Contains(strings.ToLower(it.Publisher), q) {
+					continue
+				}
+				shown = append(shown, it)
+			}
+			if len(shown) == 0 {
+				ui.Box().BaseStyle(s.Padding(20)).Style(fillW).Children(func() {
+					kit.Muted("暂未发现匹配的已安装软件。").Style(s.FontSize(kit.Rem(0.84)))
+				})
+				return
+			}
+			if len(shown) > 120 {
+				shown = shown[:120]
+			}
+			ui.Column().BaseStyle(colBase, s.Gap(6), s.Padding(12, 16, 16, 16)).Style(fillW).Children(func() {
+				for _, it := range shown {
+					ui.Box().BaseStyle(rowBase, s.Gap(12), s.Padding(8, 12)).Style(
+						fillW,
+						s.Radius(kit.Radius(0.8)),
+						s.Background(s.Palette.Surface.Alpha(0.55)),
+					).Children(func() {
+						ui.Text(it.Name).Style(bold, s.FontSize(kit.Rem(0.86)), s.Grow(3), s.MinWidth(0), single)
+						kit.Muted(it.Version).Style(s.FontSize(kit.Rem(0.78)), s.Width(130), noShrink, single)
+						kit.Muted(it.Publisher).Style(s.FontSize(kit.Rem(0.78)), s.Grow(2), s.MinWidth(0), single)
+						kit.Muted(it.InstallDate).Style(s.FontSize(kit.Rem(0.74)), s.Width(90), noShrink, single)
 					})
 				}
 			})

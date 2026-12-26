@@ -13,8 +13,33 @@ import (
 	"github.com/wwiinnddyy/LanDevices/internal/av"
 	"github.com/wwiinnddyy/LanDevices/internal/cleaner"
 	"github.com/wwiinnddyy/LanDevices/internal/sysinfo"
+	"github.com/wwiinnddyy/LanDevices/internal/sysops"
 	"github.com/wwiinnddyy/LanDevices/internal/usb"
 )
+
+type fakeSysOps struct {
+	autostart bool
+	startup   []sysops.StartupItem
+	software  []sysops.SoftwareItem
+	killedPID int
+}
+
+func (f *fakeSysOps) AutostartEnabled() bool    { return f.autostart }
+func (f *fakeSysOps) SetAutostart(on bool) error { f.autostart = on; return nil }
+func (f *fakeSysOps) CheckFirewall() sysops.FirewallStatus {
+	return sysops.FirewallStatus{Available: true, Enabled: true, Summary: "系统防火墙已开启（域、专用、公用）"}
+}
+func (f *fakeSysOps) ListStartupItems() ([]sysops.StartupItem, error) { return f.startup, nil }
+func (f *fakeSysOps) SetStartupEnabled(item sysops.StartupItem, on bool) error {
+	for i := range f.startup {
+		if f.startup[i].ID == item.ID {
+			f.startup[i].Enabled = on
+		}
+	}
+	return nil
+}
+func (f *fakeSysOps) ListSoftware() ([]sysops.SoftwareItem, error) { return f.software, nil }
+func (f *fakeSysOps) KillProcess(pid int, _ string) error          { f.killedPID = pid; return nil }
 
 type fakeUSBProvider struct {
 	drives []usb.Drive
@@ -155,12 +180,22 @@ func TestLanDevicesClientFlows(t *testing.T) {
 		Uptime: 2 * time.Hour,
 	}
 
+	fakeOps := &fakeSysOps{
+		startup: []sysops.StartupItem{
+			{ID: "u-1", Name: "TestHelper", Command: `C:\Apps\helper.exe`, Scope: "user", Location: "当前用户", Enabled: true, Writable: true},
+		},
+		software: []sysops.SoftwareItem{
+			{Name: "Example Tool", Version: "2.3.1", Publisher: "LanDevices Org", InstallDate: "2026-12-01"},
+		},
+	}
+
 	var minCalls, maxCalls, closeCalls int
 	var popupShowCalls, popupHideCalls int
 	console := app.NewWithOptions(app.Options{
 		Cleaner:           cleaner.NewWithProvider(testCleanerProvider{roots: []string{tmp}}),
 		AV:                fakeAVEngine{},
 		Auth:              auth.NewLogtoStub(),
+		SysOps:            fakeOps,
 		USB: &fakeUSBProvider{drives: []usb.Drive{
 			{MountPath: `E:\`, Label: "KINGSTON", FileSystem: "exFAT", TotalBytes: 32 << 30, FreeBytes: 20 << 30, UsedPct: 37.5},
 		}},
@@ -168,6 +203,8 @@ func TestLanDevicesClientFlows(t *testing.T) {
 		RemoteHistoryPath: filepath.Join(metaDir, "remote_history.json"),
 		P2PPrefsPath:      filepath.Join(metaDir, "p2p_prefs.json"),
 		PrefsPath:         filepath.Join(metaDir, "ui_prefs.json"),
+		LogsPath:          filepath.Join(metaDir, "logs.json"),
+		PoliciesPath:      filepath.Join(metaDir, "policies.json"),
 		CollectInfo:       func() sysinfo.Info { return fakeInfo },
 		Window: app.WindowActions{
 			Minimize:       func() { minCalls++ },
@@ -180,8 +217,8 @@ func TestLanDevicesClientFlows(t *testing.T) {
 		},
 	})
 	tt := ui.NewTester(console.View, 1200, 780)
-	if !tt.HasText("阑山设备") || !tt.HasText("本机健康评分") {
-		t.Fatalf("overview missing expected texts: %q", tt.Texts())
+	if !tt.HasText("阑山设备") || !tt.HasText("本机健康评分") || !tt.HasText("系统防火墙已开启（域、专用、公用）") {
+		t.Fatalf("overview missing expected texts or real firewall status: %q", tt.Texts())
 	}
 	if tt.HasText("切换明暗主题") || tt.HasText("切换音效") {
 		t.Errorf("top-right theme/sound toggles should be removed; texts=%q", tt.Texts())
@@ -380,13 +417,37 @@ func TestLanDevicesClientFlows(t *testing.T) {
 		t.Errorf("expected junk file to remain after cancelling DangerDialog: %v", err)
 	}
 
-	// Performance dashboard page.
+	// Performance dashboard page + startup items + software inventory + safe kill confirm.
 	if err := tt.Click("性能看板"); err != nil {
 		t.Fatalf("nav perf dashboard: %v", err)
 	}
 	tt.Frame()
 	if !tt.HasText("性能看板") || !tt.HasText("CPU 占用") || !tt.HasText("网络下行") || !tt.HasText("进程占用排行") || !tt.HasText("chrome.exe") {
 		t.Errorf("perf dashboard page missing expected fields; texts=%q", tt.Texts())
+	}
+	if err := tt.Click("结束进程 chrome.exe"); err != nil {
+		t.Fatalf("click kill process button: %v", err)
+	}
+	tt.Frame()
+	if !tt.HasText("确认结束进程？") {
+		t.Fatalf("expected kill confirm dialog; texts=%q", tt.Texts())
+	}
+	if err := tt.Click("取消"); err != nil {
+		t.Fatalf("cancel kill dialog: %v", err)
+	}
+	if fakeOps.killedPID != 0 {
+		t.Errorf("process should not be killed after cancel; got pid=%d", fakeOps.killedPID)
+	}
+	if err := tt.Click("启动项管理"); err != nil {
+		t.Fatalf("open startup items tab: %v", err)
+	}
+	waitForText(t, tt, "TestHelper")
+	if err := tt.Click("已安装软件"); err != nil {
+		t.Fatalf("open software tab: %v", err)
+	}
+	waitForText(t, tt, "Example Tool")
+	if !tt.HasText("导出清单") {
+		t.Errorf("expected software export button; texts=%q", tt.Texts())
 	}
 	assertClean(t, tt, "device")
 
@@ -414,8 +475,8 @@ func TestLanDevicesClientFlows(t *testing.T) {
 		t.Fatalf("nav logs: %v", err)
 	}
 	tt.Frame()
-	if !tt.HasText("本机操作与清理日志") {
-		t.Errorf("logs page missing heading; texts=%q", tt.Texts())
+	if !tt.HasText("本机操作与运维日志") || !tt.HasText("导出日志") {
+		t.Errorf("logs page missing heading or export button; texts=%q", tt.Texts())
 	}
 	assertClean(t, tt, "logs")
 
@@ -467,11 +528,14 @@ func TestLanDevicesClientFlows(t *testing.T) {
 		Cleaner:           cleaner.NewWithProvider(testCleanerProvider{roots: []string{tmp}}),
 		AV:                fakeAVEngine{},
 		Auth:              auth.NewLogtoStub(),
+		SysOps:            fakeOps,
 		USB:               &fakeUSBProvider{},
 		AgentConfigPath:   filepath.Join(metaDir, "agent_config.json"),
 		RemoteHistoryPath: filepath.Join(metaDir, "remote_history.json"),
 		P2PPrefsPath:      filepath.Join(metaDir, "p2p_prefs.json"),
 		PrefsPath:         filepath.Join(metaDir, "ui_prefs.json"),
+		LogsPath:          filepath.Join(metaDir, "logs.json"),
+		PoliciesPath:      filepath.Join(metaDir, "policies.json"),
 		CollectInfo:       func() sysinfo.Info { return fakeInfo },
 	})
 	rtt := ui.NewTester(reloaded.View, 1200, 780)

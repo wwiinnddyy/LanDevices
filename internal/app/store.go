@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	"image"
+	"os"
 	"slices"
 	"strings"
 	"time"
@@ -18,6 +19,7 @@ import (
 	"github.com/wwiinnddyy/LanDevices/internal/p2p"
 	"github.com/wwiinnddyy/LanDevices/internal/remote"
 	"github.com/wwiinnddyy/LanDevices/internal/sysinfo"
+	"github.com/wwiinnddyy/LanDevices/internal/sysops"
 	"github.com/wwiinnddyy/LanDevices/internal/usb"
 )
 
@@ -45,6 +47,9 @@ type Options struct {
 	RemoteHistoryPath string
 	P2PPrefsPath      string
 	PrefsPath         string
+	LogsPath          string
+	PoliciesPath      string
+	SysOps            sysops.Provider
 	CollectInfo       func() sysinfo.Info
 	Window            WindowActions
 	USBPopup          USBPopupActions
@@ -60,17 +65,28 @@ type App struct {
 	remoteClient *remote.Client
 	agentClient  *agent.Client
 	authProvider auth.Provider
+	sysOps       sysops.Provider
 	collectInfo  func() sysinfo.Info
 	winActions   WindowActions
 	usbPopupAct  USBPopupActions
 	maximized    *ui.Signal[bool]
 
-	// Performance dashboard live telemetry
-	perfRunning    *ui.Signal[bool]
-	perfProcSort   *ui.Signal[string] // "按内存" | "按 CPU"
-	cpuHistory     *ui.Signal[[]float64]
-	memHistory     *ui.Signal[[]float64]
-	cancelPerfLoop context.CancelFunc
+	// Performance dashboard live telemetry & endpoint ops
+	devTab           *ui.Signal[string] // "实时监控" | "启动项管理" | "已安装软件"
+	perfRunning      *ui.Signal[bool]
+	perfProcSort     *ui.Signal[string] // "按内存" | "按 CPU"
+	cpuHistory       *ui.Signal[[]float64]
+	memHistory       *ui.Signal[[]float64]
+	cancelPerfLoop   context.CancelFunc
+	startupItems     *ui.Signal[[]sysops.StartupItem]
+	startupQuery     *ui.Signal[string]
+	startupLoaded    bool
+	softwareItems    *ui.Signal[[]sysops.SoftwareItem]
+	softwareQuery    *ui.Signal[string]
+	softwareLoaded   bool
+	killConfirmOpen  *ui.Signal[bool]
+	killTargetPID    *ui.Signal[int]
+	killTargetName   *ui.Signal[string]
 
 	// Outbound management & remote patrol connection
 	agentConnected    *ui.Signal[bool]
@@ -221,6 +237,10 @@ type App struct {
 
 	// Client settings
 	prefsPath       string
+	logsPath        string
+	policiesPath    string
+	closeToTray     *ui.Signal[bool]
+	autostartOn     *ui.Signal[bool]
 	themeMode       *ui.Signal[string]
 	accentID        *ui.Signal[string]
 	customAccentHex *ui.Signal[string]
@@ -285,7 +305,12 @@ func NewWithOptions(opts Options) *App {
 	if collect == nil {
 		collect = sysinfo.Collect
 	}
+	opsProv := opts.SysOps
+	if opsProv == nil {
+		opsProv = sysops.New()
+	}
 	info := collect()
+	fwStatus := opsProv.CheckFirewall()
 	initPwd, _ := remote.GeneratePassword()
 	authCfg := ap.Config()
 	initUser := auth.User{}
@@ -314,6 +339,26 @@ func NewWithOptions(opts Options) *App {
 		p2pPath = p2p.DefaultPrefsPath()
 	}
 	p2pPrefs := p2p.LoadPrefs(p2pPath)
+	lPath := opts.LogsPath
+	if lPath == "" {
+		lPath = defaultLogsPath()
+	}
+	initLogs := loadLogs(lPath)
+	if len(initLogs) == 0 {
+		initLogs = initialLogs(info)
+	}
+	polPath := opts.PoliciesPath
+	if polPath == "" {
+		polPath = defaultPoliciesPath()
+	}
+	initPolicies := initialPolicies()
+	if savedPol := loadPolicyStates(polPath); len(savedPol) > 0 {
+		for i := range initPolicies {
+			if en, ok := savedPol[initPolicies[i].ID]; ok {
+				initPolicies[i].Enabled = en
+			}
+		}
+	}
 	lTheme, dTheme, ulTheme, udTheme := buildThemePair(prefs.AccentID, prefs.CustomHex)
 	initHexInput := prefs.CustomHex
 	if initHexInput == "" {
@@ -326,6 +371,7 @@ func NewWithOptions(opts Options) *App {
 		remoteHost:     remote.NewHost(),
 		remoteClient:   remote.NewClient(),
 		authProvider:   ap,
+		sysOps:         opsProv,
 		collectInfo:    collect,
 		winActions:     opts.Window,
 		usbPopupAct:    opts.USBPopup,
@@ -420,11 +466,11 @@ func NewWithOptions(opts Options) *App {
 		cleanLastSkip:    ui.NewSignal(0),
 		clearLogsConfirm: ui.NewSignal(false),
 		refreshingInfo:   ui.NewSignal(false),
-		checks:         ui.NewSignalFunc(initialChecks(info), slices.Equal),
-		policies:       ui.NewSignalFunc(initialPolicies(), slices.Equal),
+		checks:         ui.NewSignalFunc(initialChecks(info, fwStatus), slices.Equal),
+		policies:       ui.NewSignalFunc(initPolicies, slices.Equal),
 		updates:        ui.NewSignalFunc(initialUpdates(), slices.Equal),
-		logs:           ui.NewSignalFunc(initialLogs(info), slices.Equal),
-		logSeq:         1,
+		logs:           ui.NewSignalFunc(initLogs, slices.Equal),
+		logSeq:         len(initLogs) + 1,
 		scanning:       ui.NewSignal(false),
 		scanProgress:   ui.NewSignal(0.0),
 		scanStage:      ui.NewSignal(""),
@@ -434,6 +480,10 @@ func NewWithOptions(opts Options) *App {
 		logFilter:      ui.NewSignal("全部"),
 		cancelUpdate:   map[string]func(){},
 		prefsPath:       pPath,
+		logsPath:        lPath,
+		policiesPath:    polPath,
+		closeToTray:     ui.NewSignal(boolOr(prefs.CloseToTray, true)),
+		autostartOn:     ui.NewSignal(opsProv.AutostartEnabled()),
 		themeMode:       ui.NewSignal(prefs.ThemeMode),
 		accentID:        ui.NewSignal(prefs.AccentID),
 		customAccentHex: ui.NewSignal(prefs.CustomHex),
@@ -443,15 +493,23 @@ func NewWithOptions(opts Options) *App {
 		curUSBLight:     ulTheme,
 		curUSBDark:      udTheme,
 		darkIconState:   ui.NewSignal(prefs.ThemeMode == "深色"),
-		soundEnabled:   ui.NewSignal(true),
-		soundVolume:    ui.NewSignal(70.0),
-		deviceAlias:    ui.NewSignal(info.Hostname),
-		heartbeatSec:   ui.NewSignal(30.0),
-		autoScan:       ui.NewSignal(true),
-		perfRunning:       ui.NewSignal(true),
-		perfProcSort:      ui.NewSignal("按内存"),
-		cpuHistory:        ui.NewSignalFunc([]float64{clampPct(info.UsedCPUPct)}, slices.Equal),
-		memHistory:        ui.NewSignalFunc([]float64{clampPct(info.UsedMemPct)}, slices.Equal),
+		soundEnabled:    ui.NewSignal(boolOr(prefs.SoundEnabled, true)),
+		soundVolume:     ui.NewSignal(floatOr(prefs.SoundVolume, 70.0)),
+		deviceAlias:     ui.NewSignal(info.Hostname),
+		heartbeatSec:    ui.NewSignal(30.0),
+		autoScan:        ui.NewSignal(boolOr(prefs.AutoScan, true)),
+		devTab:          ui.NewSignal("实时监控"),
+		perfRunning:     ui.NewSignal(true),
+		perfProcSort:    ui.NewSignal("按内存"),
+		cpuHistory:      ui.NewSignalFunc([]float64{clampPct(info.UsedCPUPct)}, slices.Equal),
+		memHistory:      ui.NewSignalFunc([]float64{clampPct(info.UsedMemPct)}, slices.Equal),
+		startupItems:    ui.NewSignalFunc([]sysops.StartupItem{}, slices.Equal),
+		startupQuery:    ui.NewSignal(""),
+		softwareItems:   ui.NewSignalFunc([]sysops.SoftwareItem{}, slices.Equal),
+		softwareQuery:   ui.NewSignal(""),
+		killConfirmOpen: ui.NewSignal(false),
+		killTargetPID:   ui.NewSignal(0),
+		killTargetName:  ui.NewSignal(""),
 		agentConnected:    ui.NewSignal(false),
 		agentServerURL:    ui.NewSignal(""),
 		agentEnrollToken:  ui.NewSignal(""),
@@ -832,10 +890,11 @@ func (a *App) appendLog(category string, level LogLevel, target, msg string) {
 	next := make([]LogEntry, 0, len(cur)+1)
 	next = append(next, entry)
 	next = append(next, cur...)
-	if len(next) > 120 {
-		next = next[:120]
+	if len(next) > 300 {
+		next = next[:300]
 	}
 	a.logs.Set(next)
+	saveLogs(a.logsPath, next)
 }
 
 // RefreshHostInfo re-reads real local hardware & OS metrics with a brief spin cue.
@@ -1497,6 +1556,10 @@ func (a *App) EnableAllPolicies() {
 }
 
 func (a *App) SavePolicies() {
+	if err := savePolicyStates(a.policiesPath, a.policies.Peek()); err != nil {
+		a.showNotice(LogErr, "保存防护配置失败："+err.Error())
+		return
+	}
 	a.policiesDirty.Set(false)
 	n := a.enabledPolicies.Peek()
 	total := len(a.policies.Peek())
@@ -1940,7 +2003,202 @@ func (a *App) RemoveFreezeExclusion(path string) {
 
 func (a *App) ClearLogs() {
 	a.logs.Set([]LogEntry{})
-	a.showNotice(LogInfo, "已清空当前会话操作日志")
+	saveLogs(a.logsPath, []LogEntry{})
+	a.showNotice(LogInfo, "已清空操作日志")
+}
+
+// ExportLogs opens a native save dialog and writes the local log history as UTF-8 text.
+func (a *App) ExportLogs() {
+	logs := a.logs.Peek()
+	if len(logs) == 0 {
+		a.showNotice(LogInfo, "当前没有可导出的日志")
+		return
+	}
+	defaultName := "LanDevices-logs-" + time.Now().Format("20060102-150405") + ".txt"
+	content := formatLogsExport(a.hostInfo.Peek(), logs)
+	go func() {
+		path, err := mygo.Dialog.Save(mygo.SaveDialogOptions{
+			Title:       "导出本机运维日志",
+			DefaultPath: defaultName,
+			Filters:     []mygo.FileFilter{{Name: "文本日志", Extensions: []string{"txt", "log"}}},
+		})
+		if err != nil || path == "" {
+			return
+		}
+		if wErr := os.WriteFile(path, []byte(content), 0o600); wErr != nil {
+			a.post(func() { a.showNotice(LogErr, "导出日志失败："+wErr.Error()) })
+			return
+		}
+		a.post(func() { a.showNotice(LogOK, "已导出日志至："+path) })
+	}()
+}
+
+// ExportSoftware opens a native save dialog and writes the installed software inventory as CSV.
+func (a *App) ExportSoftware() {
+	items := a.softwareItems.Peek()
+	if len(items) == 0 {
+		a.showNotice(LogInfo, "请先刷新已安装软件清单")
+		return
+	}
+	defaultName := "LanDevices-software-" + time.Now().Format("20060102") + ".csv"
+	data, err := formatSoftwareCSV(items)
+	if err != nil {
+		a.showNotice(LogErr, "生成软件清单失败："+err.Error())
+		return
+	}
+	go func() {
+		path, dErr := mygo.Dialog.Save(mygo.SaveDialogOptions{
+			Title:       "导出已安装软件清单",
+			DefaultPath: defaultName,
+			Filters:     []mygo.FileFilter{{Name: "CSV 表格", Extensions: []string{"csv"}}},
+		})
+		if dErr != nil || path == "" {
+			return
+		}
+		if wErr := os.WriteFile(path, data, 0o600); wErr != nil {
+			a.post(func() { a.showNotice(LogErr, "导出软件清单失败："+wErr.Error()) })
+			return
+		}
+		a.post(func() { a.showNotice(LogOK, "已导出软件清单至："+path) })
+	}()
+}
+
+// Navigate switches the active page cleanly (used by system tray actions).
+func (a *App) Navigate(page string) {
+	a.dockMenu.Set("")
+	a.activePage.Set(page)
+	if page == PageAntivirus {
+		a.EnsureAVStatus()
+	}
+	if a.winActions.BringToFront != nil {
+		a.winActions.BringToFront()
+	}
+}
+
+// CloseToTray reports whether clicking the window close button should hide to the system tray.
+func (a *App) CloseToTray() bool {
+	return a.closeToTray.Peek()
+}
+
+// SetCloseToTray persists the close-to-tray preference.
+func (a *App) SetCloseToTray() {
+	a.persistUIPrefs()
+	if a.closeToTray.Peek() {
+		a.showNotice(LogInfo, "关闭主窗口时将最小化到系统托盘常驻")
+	} else {
+		a.showNotice(LogInfo, "关闭主窗口时将直接退出程序")
+	}
+}
+
+// SetAutostart toggles OS login autostart for the desktop client.
+func (a *App) SetAutostart() {
+	want := a.autostartOn.Peek()
+	if err := a.sysOps.SetAutostart(want); err != nil {
+		a.autostartOn.Set(!want)
+		a.showNotice(LogWarn, err.Error())
+		return
+	}
+	if want {
+		a.appendLog("系统", LogOK, a.hostInfo.Peek().Hostname, "已开启开机自动启动")
+		a.showNotice(LogOK, "已开启开机自启")
+	} else {
+		a.appendLog("系统", LogInfo, a.hostInfo.Peek().Hostname, "已关闭开机自动启动")
+		a.showNotice(LogInfo, "已关闭开机自启")
+	}
+}
+
+// EnsureDevTabData lazily loads real startup items or software inventory when those tabs open.
+func (a *App) EnsureDevTabData(tab string) {
+	switch tab {
+	case "启动项管理":
+		if !a.startupLoaded {
+			a.startupLoaded = true
+			a.RefreshStartupItems()
+		}
+	case "已安装软件":
+		if !a.softwareLoaded {
+			a.softwareLoaded = true
+			a.RefreshSoftware()
+		}
+	}
+}
+
+// RefreshStartupItems reads real login startup entries from the OS.
+func (a *App) RefreshStartupItems() {
+	go func() {
+		items, err := a.sysOps.ListStartupItems()
+		a.post(func() {
+			if err != nil {
+				a.showNotice(LogWarn, "读取启动项失败："+err.Error())
+				return
+			}
+			if items == nil {
+				items = []sysops.StartupItem{}
+			}
+			a.startupItems.Set(items)
+		})
+	}()
+}
+
+// ToggleStartupItem enables or disables a writable user-scope login startup entry.
+func (a *App) ToggleStartupItem(item sysops.StartupItem, enabled bool) {
+	if err := a.sysOps.SetStartupEnabled(item, enabled); err != nil {
+		a.showNotice(LogWarn, err.Error())
+		a.RefreshStartupItems()
+		return
+	}
+	action := "已禁用启动项："
+	if enabled {
+		action = "已启用启动项："
+	}
+	a.appendLog("运维", LogInfo, item.Name, action+item.Name)
+	a.showNotice(LogOK, action+item.Name)
+	a.RefreshStartupItems()
+}
+
+// RefreshSoftware reads the installed software inventory from the OS.
+func (a *App) RefreshSoftware() {
+	go func() {
+		items, err := a.sysOps.ListSoftware()
+		a.post(func() {
+			if err != nil {
+				a.showNotice(LogWarn, "读取软件清单失败："+err.Error())
+				return
+			}
+			if items == nil {
+				items = []sysops.SoftwareItem{}
+			}
+			a.softwareItems.Set(items)
+		})
+	}()
+}
+
+// RequestKillProcess opens the confirmation dialog before ending a process.
+func (a *App) RequestKillProcess(pid int, name string) {
+	if sysops.IsProtectedProcess(pid, name) {
+		a.showNotice(LogWarn, "系统关键进程或客户端自身受保护，无法结束")
+		return
+	}
+	a.killTargetPID.Set(pid)
+	a.killTargetName.Set(name)
+	a.killConfirmOpen.Set(true)
+}
+
+// ConfirmKillProcess terminates the confirmed process and refreshes host telemetry.
+func (a *App) ConfirmKillProcess() {
+	pid := a.killTargetPID.Peek()
+	name := a.killTargetName.Peek()
+	a.killConfirmOpen.Set(false)
+	if pid <= 0 {
+		return
+	}
+	if err := a.sysOps.KillProcess(pid, name); err != nil {
+		a.showNotice(LogWarn, err.Error())
+		return
+	}
+	a.appendLog("运维", LogWarn, fmt.Sprintf("%s (%d)", name, pid), "已结束进程")
+	a.showNotice(LogOK, fmt.Sprintf("已结束进程 %s（PID %d）", name, pid))
+	a.RefreshHostInfo()
 }
 
 func (a *App) applyThemeTo(ctx *ui.Context, transparentRoot bool) {
@@ -1968,9 +2226,13 @@ func (a *App) applyViewTheme() {
 
 func (a *App) persistUIPrefs() {
 	_ = saveUIPrefs(a.prefsPath, uiPrefs{
-		ThemeMode: a.themeMode.Peek(),
-		AccentID:  a.accentID.Peek(),
-		CustomHex: a.customAccentHex.Peek(),
+		ThemeMode:    a.themeMode.Peek(),
+		AccentID:     a.accentID.Peek(),
+		CustomHex:    a.customAccentHex.Peek(),
+		CloseToTray:  boolPtr(a.closeToTray.Peek()),
+		SoundEnabled: boolPtr(a.soundEnabled.Peek()),
+		SoundVolume:  floatPtr(a.soundVolume.Peek()),
+		AutoScan:     boolPtr(a.autoScan.Peek()),
 	})
 }
 
@@ -2034,6 +2296,7 @@ func (a *App) ToggleDarkQuick(dark bool) {
 func (a *App) ApplySound() {
 	sound.SetEnabled(a.soundEnabled.Peek())
 	sound.SetVolume(a.soundVolume.Peek() / 100)
+	a.persistUIPrefs()
 }
 
 // ToggleRemoteHost starts or stops the built-in QUIC direct remote desktop server.

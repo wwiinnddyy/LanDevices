@@ -99,10 +99,31 @@ var accentPresets = []AccentPreset{
 }
 
 type uiPrefs struct {
-	ThemeMode string `json:"theme_mode,omitempty"`
-	AccentID  string `json:"accent_id,omitempty"`
-	CustomHex string `json:"custom_hex,omitempty"`
+	ThemeMode    string   `json:"theme_mode,omitempty"`
+	AccentID     string   `json:"accent_id,omitempty"`
+	CustomHex    string   `json:"custom_hex,omitempty"`
+	CloseToTray  *bool    `json:"close_to_tray,omitempty"`
+	SoundEnabled *bool    `json:"sound_enabled,omitempty"`
+	SoundVolume  *float64 `json:"sound_volume,omitempty"`
+	AutoScan     *bool    `json:"auto_scan,omitempty"`
 }
+
+func boolOr(p *bool, fallback bool) bool {
+	if p == nil {
+		return fallback
+	}
+	return *p
+}
+
+func floatOr(p *float64, fallback float64) float64 {
+	if p == nil {
+		return fallback
+	}
+	return *p
+}
+
+func boolPtr(v bool) *bool       { return &v }
+func floatPtr(v float64) *float64 { return &v }
 
 func defaultUIPrefsPath() string {
 	dir, err := os.UserConfigDir()

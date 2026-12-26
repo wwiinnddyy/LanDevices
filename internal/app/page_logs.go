@@ -17,7 +17,7 @@ import (
 func (a *App) logsPage() {
 	overlay.DangerDialog(
 		"确认清空操作日志？",
-		"清空后当前会话内的体检、清理与设置记录将无法恢复。",
+		"清空后本地保存的体检、清理、远控与运维记录将无法恢复。",
 		a.clearLogsConfirm,
 		overlay.DangerDialogOptions{
 			Cancel:  "取消",
@@ -33,8 +33,9 @@ func (a *App) logsPage() {
 			ui.Box().BaseStyle(s.Width(250)).Style(noShrink).Children(func() {
 				input.SearchInput(a.logQuery, input.SearchInputOptions{Placeholder: "搜索事件或目标…"})
 			})
-			choice.Segments("日志分类筛选", []string{"全部", "清理", "安全", "防护", "更新", "系统"}, a.logFilter)
+			choice.Segments("日志分类筛选", []string{"全部", "清理", "安全", "防护", "运维", "远控", "系统"}, a.logFilter)
 			ui.Box().Style(flexGrow)
+			button.Outline("导出日志", a.ExportLogs)
 			button.Ghost("清空日志", func() {
 				if len(a.logs.Peek()) == 0 {
 					a.showNotice(LogInfo, "当前没有可清空的日志记录")
@@ -45,9 +46,9 @@ func (a *App) logsPage() {
 		})
 
 		floatCard().Style(fillW).Children(func() {
-			kit.CardHead("file-text", "本机操作与清理日志", func() {
+			kit.CardHead("file-text", "本机操作与运维日志", func() {
 				kit.Muted(func() string {
-					return fmt.Sprintf("共 %d 条记录", len(a.filteredLogs.Get()))
+					return fmt.Sprintf("已本地保存 · 共 %d 条", len(a.filteredLogs.Get()))
 				}).Style(s.FontSize(kit.Rem(0.78)))
 			})
 

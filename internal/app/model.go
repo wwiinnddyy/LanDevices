@@ -3,6 +3,7 @@ package app
 import (
 	"github.com/wwiinnddyy/LanDevices/internal/cleaner"
 	"github.com/wwiinnddyy/LanDevices/internal/sysinfo"
+	"github.com/wwiinnddyy/LanDevices/internal/sysops"
 )
 
 // Nav pages for the local endpoint client.
@@ -120,7 +121,7 @@ type CleanTargetView struct {
 	CleanError      string
 }
 
-func initialChecks(info sysinfo.Info) []CheckItem {
+func initialChecks(info sysinfo.Info, fw sysops.FirewallStatus) []CheckItem {
 	diskDetail := "未检测到系统盘余量信息"
 	diskStatus := CheckOK
 	if info.TotalDisk > 0 {
@@ -129,6 +130,14 @@ func initialChecks(info sysinfo.Info) []CheckItem {
 			diskDetail += "，建议立即执行垃圾清理"
 			diskStatus = CheckIssue
 		}
+	}
+	fwStatus := CheckOK
+	fwDetail := fw.Summary
+	if fwDetail == "" {
+		fwDetail = "暂无法读取本机防火墙状态"
+	}
+	if fw.Available && !fw.Enabled {
+		fwStatus = CheckIssue
 	}
 	return []CheckItem{
 		{
@@ -155,8 +164,8 @@ func initialChecks(info sysinfo.Info) []CheckItem {
 			ID:       "chk-firewall",
 			Icon:     "shield",
 			Title:    "本机防火墙状态",
-			Detail:   "防火墙策略检查将在接入平台安全引擎后实时同步（当前为模拟项）",
-			Status:   CheckOK,
+			Detail:   fwDetail,
+			Status:   fwStatus,
 			Weight:   10,
 			FixLabel: "查看防护",
 			Action:   "goto_policies",

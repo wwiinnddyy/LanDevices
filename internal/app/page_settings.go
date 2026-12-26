@@ -110,6 +110,22 @@ func (a *App) settingsPage() {
 
 				ui.Box().BaseStyle(rowBase, s.Gap(12)).Style(fillW).Children(func() {
 					ui.Column().BaseStyle(colBase, s.Gap(2)).Style(flexGrow).Children(func() {
+						ui.Text("关闭窗口时最小化到托盘").Style(bold, s.FontSize(kit.Rem(0.92)))
+						kit.Muted("开启后点击关闭仍保持后台监控、外设提醒与远程在线。").Style(s.FontSize(kit.Rem(0.8)))
+					})
+					cleanSwitch("关闭窗口时最小化到托盘", a.closeToTray, a.SetCloseToTray)
+				})
+
+				ui.Box().BaseStyle(rowBase, s.Gap(12)).Style(fillW).Children(func() {
+					ui.Column().BaseStyle(colBase, s.Gap(2)).Style(flexGrow).Children(func() {
+						ui.Text("开机自启").Style(bold, s.FontSize(kit.Rem(0.92)))
+						kit.Muted("登录系统后自动运行阑山设备。").Style(s.FontSize(kit.Rem(0.8)))
+					})
+					cleanSwitch("开机自启", a.autostartOn, a.SetAutostart)
+				})
+
+				ui.Box().BaseStyle(rowBase, s.Gap(12)).Style(fillW).Children(func() {
+					ui.Column().BaseStyle(colBase, s.Gap(2)).Style(flexGrow).Children(func() {
 						ui.Text("交互音效").Style(bold, s.FontSize(kit.Rem(0.92)))
 						kit.Muted("开启后播放操作反馈提示音。").Style(s.FontSize(kit.Rem(0.8)))
 					})
@@ -350,7 +366,7 @@ func (a *App) settingsPage() {
 						ui.Text("启动时自动体检").Style(bold, s.FontSize(kit.Rem(0.92)))
 						kit.Muted("启动客户端后自动检测本机空间与防护项。").Style(s.FontSize(kit.Rem(0.8)))
 					})
-					cleanSwitch("启动时自动体检", a.autoScan, nil)
+					cleanSwitch("启动时自动体检", a.autoScan, a.persistUIPrefs)
 				})
 			})
 		})
