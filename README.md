@@ -40,3 +40,19 @@ GOOS=darwin GOARCH=arm64 go vet ./...
 # 仅构建可执行文件（不生成安装包）
 go tool mygo build -skip-installer
 ```
+
+## SaaS 集控平台（`server/` + `web/`）
+
+本仓库同时包含多租户 SaaS 集控平台（独立 Go 模块 `server/go.mod`，不影响桌面端体积）：
+
+- **`server/`**：Go + **PostgreSQL**（`pgx/v5`，内嵌幂等 SQL 迁移）多租户后端，含组织/RBAC（`owner`/`admin`/`operator`/`viewer`）、接入令牌签发与吊销、设备注册与心跳遥测、远控直连地址目录、`FOR UPDATE SKIP LOCKED` 原子指令队列（体检/ZAV 查杀/垃圾清理/冰点/远控）、审计日志、ZAV `.zavdb` 规则库发布元数据、灵方账号 JWKS（`ES384`）校验，并内嵌 React SPA（`//go:embed`）。
+- **`web/`**：Vite + React 19 + TypeScript + Tailwind CSS v4 管理控制台（黑白灰 + 天蓝色，日夜双模式，构建产物输出至 `server/internal/webdist/dist`）。
+- **部署文件**：[server/Dockerfile](server/Dockerfile)、[server/docker-compose.yml](server/docker-compose.yml)、[server/.env.example](server/.env.example)。
+
+```sh
+# 1. 构建前端并输出至 Go 嵌入目录
+cd web && pnpm install && pnpm build
+
+# 2. 后端测试与单二进制构建
+cd ../server && go vet ./... && go test ./... && go build -o bin/landevices-server ./cmd/server
+```

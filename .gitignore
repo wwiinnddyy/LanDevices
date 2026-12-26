@@ -1,6 +1,10 @@
 # Build outputs
 /build/
 dist/
+!server/internal/webdist/dist/index.html
+/server/bin/
+/web/node_modules/
+.env
 *.exe
 *.dll
 *.so
