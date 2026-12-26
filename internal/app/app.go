@@ -132,9 +132,6 @@ func (a *App) View() {
 
 		// Floating bottom pill dock (compact primary tabs + secondary menus).
 		a.floatingBottomDock(pillLook)
-
-		// Security-suite-style floating USB popup anchored bottom-right above the dock.
-		a.floatingUSBPopup()
 	})
 }
 

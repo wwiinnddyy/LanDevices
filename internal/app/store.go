@@ -25,6 +25,13 @@ type WindowActions struct {
 	Minimize       func()
 	ToggleMaximize func()
 	Close          func()
+	BringToFront   func()
+}
+
+// USBPopupActions connects the USB assistant to a standalone native OS floating window.
+type USBPopupActions struct {
+	Show func()
+	Hide func()
 }
 
 // Options lets tests inject custom backends or host info collectors.
@@ -37,11 +44,13 @@ type Options struct {
 	RemoteHistoryPath string
 	CollectInfo       func() sysinfo.Info
 	Window            WindowActions
+	USBPopup          USBPopupActions
 }
 
 // App holds the reactive state and actions for the LanDevices desktop client.
 type App struct {
 	ctx          *ui.Context
+	usbCtx       *ui.Context
 	cleaner      cleaner.Cleaner
 	avEngine     av.Engine
 	remoteHost   *remote.Host
@@ -50,6 +59,7 @@ type App struct {
 	authProvider auth.Provider
 	collectInfo  func() sysinfo.Info
 	winActions   WindowActions
+	usbPopupAct  USBPopupActions
 	maximized    *ui.Signal[bool]
 
 	// Performance dashboard live telemetry
@@ -280,6 +290,7 @@ func NewWithOptions(opts Options) *App {
 		authProvider:   ap,
 		collectInfo:    collect,
 		winActions:     opts.Window,
+		usbPopupAct:    opts.USBPopup,
 		maximized:      ui.NewSignal(false),
 		activePage:     ui.NewSignal(PageOverview),
 		dockMenu:       ui.NewSignal(""),
@@ -637,6 +648,11 @@ func (a *App) SetWindowActions(actions WindowActions) {
 	a.winActions = actions
 }
 
+// SetUSBPopupActions wires the standalone bottom-right USB assistant window lifecycle.
+func (a *App) SetUSBPopupActions(actions USBPopupActions) {
+	a.usbPopupAct = actions
+}
+
 // SetMaximized updates the custom maximize/restore glyph safely on the UI thread.
 func (a *App) SetMaximized(v bool) {
 	a.post(func() {
@@ -815,6 +831,9 @@ func (a *App) StartBackgroundServices() {
 						a.usbPopupPreview.Set(false)
 						a.usbPopupDrive.Set(ev.Drive)
 						a.usbPopupOpen.Set(true)
+						if a.usbPopupAct.Show != nil {
+							a.usbPopupAct.Show()
+						}
 					}
 					if a.usbAutoScan.Peek() {
 						a.ScanUSBDrive(ev.Drive.MountPath)
@@ -822,7 +841,7 @@ func (a *App) StartBackgroundServices() {
 				case usb.EventRemove:
 					a.appendLog("外设", LogInfo, ev.Drive.MountPath, "移动存储已移除："+ev.Drive.Label)
 					if a.usbPopupOpen.Peek() && !a.usbPopupPreview.Peek() && a.usbPopupDrive.Peek().MountPath == ev.Drive.MountPath {
-						a.usbPopupOpen.Set(false)
+						a.CloseUSBPopup()
 					}
 				}
 			})
@@ -859,16 +878,25 @@ func (a *App) PreviewUSBPopup() {
 		DetectedAt: time.Now().Format("15:04:05"),
 	})
 	a.usbPopupOpen.Set(true)
+	if a.usbPopupAct.Show != nil {
+		a.usbPopupAct.Show()
+	}
 }
 
-// CloseUSBPopup dismisses the floating USB assistant card.
+// CloseUSBPopup dismisses the standalone floating USB assistant window.
 func (a *App) CloseUSBPopup() {
 	a.usbPopupOpen.Set(false)
 	a.usbPopupPreview.Set(false)
+	if a.usbPopupAct.Hide != nil {
+		a.usbPopupAct.Hide()
+	}
 }
 
-// ScanUSBDrive switches to the antivirus page and launches a real scan of mountPath.
+// ScanUSBDrive brings the main window to the foreground, switches to antivirus, and scans mountPath.
 func (a *App) ScanUSBDrive(mountPath string) {
+	if a.winActions.BringToFront != nil {
+		a.winActions.BringToFront()
+	}
 	a.avCustomPath.Set(mountPath)
 	a.activePage.Set(PageAntivirus)
 	a.StartAVScan(av.ScanCustom, mountPath)
@@ -892,7 +920,7 @@ func (a *App) EjectUSBDrive(mountPath string) {
 			}
 			a.usbDrives.Set(ds)
 			if a.usbPopupOpen.Peek() && a.usbPopupDrive.Peek().MountPath == mountPath {
-				a.usbPopupOpen.Set(false)
+				a.CloseUSBPopup()
 			}
 			a.appendLog("外设", LogOK, mountPath, "已安全弹出移动存储设备")
 			a.showNotice(LogOK, "已安全弹出 "+mountPath+"，现在可放心拔出")
@@ -1790,18 +1818,23 @@ func (a *App) ClearLogs() {
 	a.showNotice(LogInfo, "已清空当前会话操作日志")
 }
 
-func (a *App) applyViewTheme() {
-	if a.ctx == nil {
+func (a *App) applyThemeTo(ctx *ui.Context) {
+	if ctx == nil {
 		return
 	}
 	switch a.themeMode.Peek() {
 	case "浅色":
-		a.ctx.SetTheme(lanLightTheme())
+		ctx.SetTheme(lanLightTheme())
 	case "深色":
-		a.ctx.SetTheme(lanDarkTheme())
+		ctx.SetTheme(lanDarkTheme())
 	default:
-		a.ctx.SetThemes(lanLightTheme(), lanDarkTheme())
+		ctx.SetThemes(lanLightTheme(), lanDarkTheme())
 	}
+}
+
+func (a *App) applyViewTheme() {
+	a.applyThemeTo(a.ctx)
+	a.applyThemeTo(a.usbCtx)
 }
 
 func (a *App) SetThemeMode(mode string) {

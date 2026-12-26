@@ -155,6 +155,7 @@ func TestLanDevicesClientFlows(t *testing.T) {
 	}
 
 	var minCalls, maxCalls, closeCalls int
+	var popupShowCalls, popupHideCalls int
 	console := app.NewWithOptions(app.Options{
 		Cleaner:           cleaner.NewWithProvider(testCleanerProvider{roots: []string{tmp}}),
 		AV:                fakeAVEngine{},
@@ -169,6 +170,10 @@ func TestLanDevicesClientFlows(t *testing.T) {
 			Minimize:       func() { minCalls++ },
 			ToggleMaximize: func() { maxCalls++ },
 			Close:          func() { closeCalls++ },
+		},
+		USBPopup: app.USBPopupActions{
+			Show: func() { popupShowCalls++ },
+			Hide: func() { popupHideCalls++ },
 		},
 	})
 	tt := ui.NewTester(console.View, 1200, 780)
@@ -282,13 +287,23 @@ func TestLanDevicesClientFlows(t *testing.T) {
 		t.Fatalf("open usb popup preview: %v", err)
 	}
 	tt.Frame()
-	if !tt.HasText("示例 U 盘 (E:\\)") || !tt.HasText("关闭U盘弹窗") {
-		t.Fatalf("usb popup missing expected content; texts=%q", tt.Texts())
+	if popupShowCalls != 1 {
+		t.Fatalf("expected standalone USB popup Show callback once, got %d", popupShowCalls)
 	}
-	if err := tt.Click("关闭U盘弹窗"); err != nil {
-		t.Fatalf("close usb popup: %v", err)
+	if tt.HasText("示例 U 盘 (E:\\)") {
+		t.Fatalf("USB popup must NOT be rendered inside the main window; texts=%q", tt.Texts())
 	}
-	tt.Frame()
+	ptt := ui.NewTester(console.USBPopupView, 348, 168)
+	if !ptt.HasText("示例 U 盘 (E:\\)") || !ptt.HasText("关闭U盘弹窗") || !ptt.HasText("安全查杀") {
+		t.Fatalf("standalone usb popup window missing expected content; texts=%q", ptt.Texts())
+	}
+	if err := ptt.Click("关闭U盘弹窗"); err != nil {
+		t.Fatalf("close standalone usb popup: %v", err)
+	}
+	if popupHideCalls != 1 {
+		t.Fatalf("expected standalone USB popup Hide callback once, got %d", popupHideCalls)
+	}
+	assertClean(t, ptt, "usb_popup_window")
 	assertClean(t, tt, "usb")
 
 	// Cleaner page real scan & clean on isolated temp dir.

@@ -153,99 +153,99 @@ func (a *App) usbSettingsCard() {
 	})
 }
 
-// floatingUSBPopup renders a security-suite-style removable drive popup floating
-// at the bottom-right corner above the navigation dock.
-func (a *App) floatingUSBPopup() {
-	ui.Show(a.usbPopupOpen.Get, func() {
-		ui.DynamicOn(func() string {
-			d := a.usbPopupDrive.Get()
-			return fmt.Sprintf("%s|%s|%v", d.MountPath, d.Label, a.usbPopupPreview.Get())
-		}, func(_ string) {
-			d := a.usbPopupDrive.Peek()
-			isPreview := a.usbPopupPreview.Peek()
-			fsLabel := d.FileSystem
-			if fsLabel == "" {
-				fsLabel = "可移动盘"
-			}
-			card := ui.Column().BaseStyle(colBase, s.Gap(12), s.Padding(14, 16)).Style(
-				s.Position(s.Absolute),
-				s.Right(20),
-				s.Bottom(82),
-				s.Width(328),
-				s.Radius(kit.Radius(1.25)),
-				s.Background(floatBarBg),
-				s.BorderWidth(1),
-				s.BorderColor(s.Palette.Accent.Alpha(0.36)),
-				s.Shadow(floatBarShadow),
-				s.Exit(s.Y(14), s.Opacity(0)),
-			)
-			kit.Arrive(card, kit.From{Y: 16, Fade: 1}, 0).Children(func() {
-				// Header row
-				ui.Box().BaseStyle(rowBase, s.Gap(10)).Style(fillW).Children(func() {
-					ui.Box().BaseStyle(rowBase, s.Justify(s.Center), s.Size(34, 34), noShrink).Style(
-						s.Radius(kit.Radius(0.95)),
-						s.Background(s.Palette.Accent.Alpha(0.14)),
-						s.TextColor(s.Palette.Accent),
-					).Children(func() {
-						ui.Icon(icon.Must("usb")).Style(s.Size(18, 18))
+// USBPopupView builds the standalone borderless always-on-top desktop window
+// shown at the bottom-right corner of the screen when a removable drive is attached.
+func (a *App) USBPopupView() {
+	a.usbCtx = ui.Current()
+	a.applyThemeTo(a.usbCtx)
+
+	ui.DynamicOn(func() string {
+		d := a.usbPopupDrive.Get()
+		return fmt.Sprintf("%s|%s|%v|%.1f|%d|%d", d.MountPath, d.Label, a.usbPopupPreview.Get(), d.UsedPct, d.FreeBytes, d.TotalBytes)
+	}, func(_ string) {
+		d := a.usbPopupDrive.Peek()
+		isPreview := a.usbPopupPreview.Peek()
+		fsLabel := d.FileSystem
+		if fsLabel == "" {
+			fsLabel = "可移动盘"
+		}
+		if d.MountPath == "" {
+			d = usb.Drive{MountPath: `E:\`, Label: "可移动磁盘", FileSystem: "exFAT"}
+		}
+
+		ui.Column().BaseStyle(colBase, s.Gap(12), s.Padding(14, 16)).Style(
+			filled,
+			s.Radius(16),
+			s.Background(floatBarBg),
+			s.BorderWidth(1),
+			s.BorderColor(s.Palette.Accent.Alpha(0.36)),
+			s.Overflow(s.Clip),
+		).Children(func() {
+			// Draggable top header strip (moveable standalone floating window)
+			ui.Box().DragWindow().BaseStyle(rowBase, s.Gap(10)).Style(fillW).Children(func() {
+				ui.Box().BaseStyle(rowBase, s.Justify(s.Center), s.Size(36, 36), noShrink).Style(
+					s.Radius(kit.Radius(0.95)),
+					s.Background(s.Palette.Accent.Alpha(0.14)),
+					s.TextColor(s.Palette.Accent),
+				).Children(func() {
+					ui.Icon(icon.Must("usb")).Style(s.Size(18, 18))
+				})
+				ui.Column().BaseStyle(colBase, s.Gap(2)).Style(flexGrow).Children(func() {
+					ui.Box().BaseStyle(rowBase, s.Gap(6)).Children(func() {
+						ui.Text(fmt.Sprintf("%s (%s)", d.Label, d.MountPath)).Style(bold, s.FontSize(kit.Rem(0.92)), single)
+						if isPreview {
+							kit.Chip("预览", s.Palette.Accent)
+						}
 					})
-					ui.Column().BaseStyle(colBase, s.Gap(1)).Style(flexGrow).Children(func() {
-						ui.Box().BaseStyle(rowBase, s.Gap(6)).Children(func() {
-							ui.Text(fmt.Sprintf("%s (%s)", d.Label, d.MountPath)).Style(bold, s.FontSize(kit.Rem(0.9)), single)
-							if isPreview {
-								kit.Chip("预览", s.Palette.Accent)
-							}
-						})
-						kit.Muted(fsLabel + " · 已安全识别").Style(s.FontSize(kit.Rem(0.72)))
-					})
-					ui.ButtonBase().Label("关闭U盘弹窗").Tooltip("关闭").BaseStyle(rowBase, s.Justify(s.Center), s.Size(24, 24), noShrink).Style(
-						s.Radius(999),
-						s.TextColor(s.Palette.TextMuted),
-						s.Hover(s.Background(s.Palette.SurfaceHover), s.TextColor(s.Palette.Text)),
-					).OnClick(a.CloseUSBPopup).Children(func() {
-						ui.Icon(svgWinClose).Style(s.Size(11, 11), noShrink)
+					kit.Muted(fsLabel + " · 已安全识别").Style(s.FontSize(kit.Rem(0.73)), single)
+				})
+				ui.ButtonBase().Label("关闭U盘弹窗").Tooltip("关闭").BaseStyle(rowBase, s.Justify(s.Center), s.Size(26, 26), noShrink).Style(
+					s.Radius(999),
+					s.TextColor(s.Palette.TextMuted),
+					s.Hover(s.Background(s.Palette.SurfaceHover), s.TextColor(s.Palette.Text)),
+				).OnClick(a.CloseUSBPopup).Children(func() {
+					ui.Icon(svgWinClose).Style(s.Size(11, 11), noShrink)
+				})
+			})
+
+			// Storage gauge
+			if d.TotalBytes > 0 {
+				ui.Column().BaseStyle(colBase, s.Gap(4)).Style(fillW).Children(func() {
+					pct := clampPct(d.UsedPct) / 100.0
+					feedback.ProgressBar("U盘已用空间", func() float64 { return pct })
+					ui.Box().BaseStyle(rowBase, s.Justify(s.SpaceBetween)).Style(fillW).Children(func() {
+						kit.Muted(fmt.Sprintf("已用 %.0f%%", clampPct(d.UsedPct))).Style(s.FontSize(kit.Rem(0.72)))
+						kit.Muted(fmt.Sprintf("可用 %s / %s", cleaner.FormatBytes(int64(d.FreeBytes)), cleaner.FormatBytes(int64(d.TotalBytes)))).Style(s.FontSize(kit.Rem(0.72)))
 					})
 				})
+			}
 
-				// Storage gauge
-				if d.TotalBytes > 0 {
-					ui.Column().BaseStyle(colBase, s.Gap(4)).Style(fillW).Children(func() {
-						pct := clampPct(d.UsedPct) / 100.0
-						feedback.ProgressBar("U盘已用空间", func() float64 { return pct })
-						ui.Box().BaseStyle(rowBase, s.Justify(s.SpaceBetween)).Style(fillW).Children(func() {
-							kit.Muted(fmt.Sprintf("已用 %.0f%%", clampPct(d.UsedPct))).Style(s.FontSize(kit.Rem(0.72)))
-							kit.Muted(fmt.Sprintf("可用 %s / %s", cleaner.FormatBytes(int64(d.FreeBytes)), cleaner.FormatBytes(int64(d.TotalBytes)))).Style(s.FontSize(kit.Rem(0.72)))
-						})
-					})
-				}
-
-				// Classic security-suite action buttons
-				ui.Box().BaseStyle(rowBase, s.Gap(8)).Style(fillW).Children(func() {
-					button.Solid("安全查杀", func() {
-						if isPreview {
-							a.CloseUSBPopup()
-							a.showNotice(LogInfo, "预览模式：实际插入 U 盘后将立即扫描该盘")
-							return
-						}
+			// Classic security-suite action buttons
+			ui.Box().BaseStyle(rowBase, s.Gap(8)).Style(fillW).Children(func() {
+				button.Solid("安全查杀", func() {
+					if isPreview {
 						a.CloseUSBPopup()
-						a.ScanUSBDrive(d.MountPath)
-					}).Style(flexGrow)
-					button.Outline("打开", func() {
-						if isPreview {
-							a.CloseUSBPopup()
-							a.showNotice(LogInfo, "预览模式：实际插入后将打开对应盘符")
-							return
-						}
-						a.OpenLocalPath(d.MountPath)
-					})
-					button.Ghost("弹出", func() {
-						if isPreview {
-							a.CloseUSBPopup()
-							a.showNotice(LogInfo, "预览模式：已关闭演示悬浮窗")
-							return
-						}
-						a.EjectUSBDrive(d.MountPath)
-					})
+						a.showNotice(LogInfo, "预览模式：实际插入 U 盘后将立即扫描该盘")
+						return
+					}
+					a.CloseUSBPopup()
+					a.ScanUSBDrive(d.MountPath)
+				}).Style(flexGrow)
+				button.Outline("打开", func() {
+					if isPreview {
+						a.CloseUSBPopup()
+						a.showNotice(LogInfo, "预览模式：实际插入后将打开对应盘符")
+						return
+					}
+					a.OpenLocalPath(d.MountPath)
+				})
+				button.Ghost("弹出", func() {
+					if isPreview {
+						a.CloseUSBPopup()
+						a.showNotice(LogInfo, "预览模式：已关闭演示悬浮窗")
+						return
+					}
+					a.EjectUSBDrive(d.MountPath)
 				})
 			})
 		})
