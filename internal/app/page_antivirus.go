@@ -166,7 +166,7 @@ func (a *App) avSummaryCards() {
 				return "实时防护开启"
 			}
 			if st.Enabled {
-				return "已启用（实时防护关闭）"
+				return "按需扫描已就绪"
 			}
 			if st.Available {
 				return "已检测到组件，但未启用"
@@ -180,7 +180,7 @@ func (a *App) avSummaryCards() {
 			return "未获取"
 		}, func() string {
 			if t := a.avStatus.Get().SignatureUpdated; t != "" {
-				if strings.HasPrefix(t, "内置") {
+				if strings.HasPrefix(t, "内置") || strings.HasPrefix(t, "基础") {
 					return t
 				}
 				return "更新于 " + t
@@ -238,7 +238,7 @@ func (a *App) avRecordsPanel() {
 		ui.Column().BaseStyle(colBase, s.Align(s.Center), s.Gap(10), s.Padding(20, 0)).Style(fillW).Children(func() {
 			feedback.OrbitLoader("正在扫描").Style(s.Size(26, 26))
 			ui.Text(a.avStage.Get).Style(bold, s.FontSize(kit.Rem(0.95)))
-			kit.Muted("正在调用系统杀毒引擎执行真实扫描，点击上方「停止查杀」可中断。").Style(s.FontSize(kit.Rem(0.8)))
+			kit.Muted("正在执行本地安全查杀，点击上方「停止查杀」可中断。").Style(s.FontSize(kit.Rem(0.8)))
 		})
 	case "clean":
 		body := a.avLastOutput.Peek()
@@ -286,7 +286,7 @@ func (a *App) avCustomScanPanel() {
 func (a *App) avThreatsPanel() {
 	items := a.avThreats.Peek()
 	if len(items) == 0 {
-		feedback.EmptyState("shield-check", "暂无威胁检测记录", "系统杀毒引擎未上报历史威胁或隔离项。", "", nil)
+		feedback.EmptyState("shield-check", "暂无威胁检测记录", "当前未检测到历史威胁或隔离项。", "", nil)
 		return
 	}
 	ui.Column().BaseStyle(colBase, s.Gap(8)).Style(fillW).Children(func() {

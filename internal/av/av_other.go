@@ -20,7 +20,7 @@ func (stubEngine) Status(context.Context) Status {
 		EngineName: "待平台适配",
 		Available:  false,
 		Enabled:    false,
-		Detail:     "当前平台待接入原生杀毒后端（Windows 使用 Defender，Linux 使用 Zig zav）",
+		Detail:     "当前平台暂未适配内置查杀引擎",
 	}
 }
 func (stubEngine) Scan(context.Context, ScanType, string) (ScanResult, error) {

@@ -17,16 +17,16 @@ import (
 
 type fakeAVEngine struct{}
 
-func (fakeAVEngine) Name() string { return "Microsoft Defender" }
+func (fakeAVEngine) Name() string { return "内置查杀引擎" }
 func (fakeAVEngine) Status(context.Context) av.Status {
 	return av.Status{
-		EngineName:       "Microsoft Defender",
+		EngineName:       "内置查杀引擎",
 		Available:        true,
 		Enabled:          true,
-		RealTime:         true,
-		SignatureVersion: "1.421.120.0",
-		SignatureUpdated: "2026-12-26 10:00",
-		Detail:           "Microsoft Defender 已启用，实时防护运行中",
+		RealTime:         false,
+		SignatureVersion: "v0.5.5",
+		SignatureUpdated: "基础防护规则（脚本木马、挖矿与后门特征）",
+		Detail:           "本地查杀引擎已就绪，可随时执行扫描",
 	}
 }
 func (fakeAVEngine) Scan(_ context.Context, typ av.ScanType, target string) (av.ScanResult, error) {
@@ -179,11 +179,14 @@ func TestLanDevicesClientFlows(t *testing.T) {
 	tt.Advance(2 * time.Second)
 	assertClean(t, tt, "overview")
 
-	// Antivirus page backed by injected Defender adapter.
+	// Antivirus page backed solely by built-in ZAV engine (Defender disabled).
 	if err := tt.Click("病毒查杀"); err != nil {
 		t.Fatalf("nav antivirus: %v", err)
 	}
-	waitForText(t, tt, "实时防护运行中")
+	waitForText(t, tt, "引擎已就绪")
+	if tt.HasText("Windows 安全中心") || tt.HasText("切换杀毒引擎") {
+		t.Errorf("Defender engine switcher should be removed; texts=%q", tt.Texts())
+	}
 	if err := tt.Click("快速扫描"); err != nil {
 		t.Fatalf("click av scan: %v", err)
 	}

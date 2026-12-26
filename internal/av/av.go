@@ -76,8 +76,8 @@ func (execRunner) Run(ctx context.Context, exe string, args []string) ([]byte, [
 	return outBuf.Bytes(), errBuf.Bytes(), code, nil
 }
 
-// Engine defines the per-platform antivirus backend interface.
-// Windows uses native Microsoft Defender; Linux reserves Zig zav (no Rust).
+// Engine defines the antivirus backend interface.
+// Currently both Windows and Linux run the built-in ZAV engine exclusively.
 type Engine interface {
 	Name() string
 	Status(ctx context.Context) Status
@@ -102,7 +102,7 @@ func AvailableEngines() []EngineOption {
 	return platformEngines()
 }
 
-// NewByID instantiates an engine by ID ("zav" or "defender").
+// NewByID instantiates an engine by ID (currently always returns the built-in ZAV engine).
 func NewByID(id string) Engine {
 	return newPlatformEngineByID(id)
 }
