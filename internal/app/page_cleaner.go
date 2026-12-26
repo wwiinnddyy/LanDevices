@@ -49,7 +49,8 @@ func (a *App) cleanerPage() {
 }
 
 func (a *App) cleanerHero() {
-	floatHeroCard().BaseStyle(s.Direction(s.Horizontal), s.Align(s.Center), s.Gap(24), s.Padding(20, 24)).Style(fillW).Children(func() {
+	// Open hero sitting directly on the architectural canvas like modern security cleaners.
+	ui.Box().BaseStyle(s.Direction(s.Horizontal), s.Align(s.Center), s.Gap(26), s.Padding(10, 8, 10, 8)).Style(fillW).Children(func() {
 		// Left visual centerpiece driven by current cleaner phase.
 		ui.Box().BaseStyle(colBase, s.Align(s.Center), s.Justify(s.Center), s.Size(104, 104), noShrink).Children(func() {
 			ui.DynamicOn(a.cleanPhase.Get, func(phase string) {
@@ -298,9 +299,9 @@ func (a *App) cleanTargetCard(initial CleanTargetView) ui.Element {
 		}),
 		s.Background(func() s.Color {
 			if checked.Get() {
-				return s.Palette.Accent.Alpha(0.03)
+				return s.Palette.Accent.Alpha(0.06)
 			}
-			return s.Palette.Background
+			return frostedCardBg
 		}),
 	)
 

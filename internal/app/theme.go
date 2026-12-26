@@ -6,17 +6,17 @@ import (
 )
 
 var (
-	// Clean neutral canvas behind floating cards (no green/teal cast).
-	backdropFrom = s.LightDark(s.Hex("#F7F9FB"), s.Hex("#0A0A0B"))
-	backdropTo   = s.LightDark(s.Hex("#EEF2F6"), s.Hex("#111317"))
+	// Frosted translucent card surface so the geometric backdrop breathes gently behind content.
+	frostedCardBg     = s.LightDark(s.RGBA(255, 255, 255, 0.84), s.RGBA(22, 26, 33, 0.78))
+	frostedCardBorder = s.LightDark(s.RGBA(226, 232, 240, 0.9), s.RGBA(255, 255, 255, 0.08))
 
 	// Neutral monochrome elevation shadows.
-	cardShadow     = s.BoxShadow{Y: 2, Blur: 12, Color: s.LightDark(s.RGBA(15, 23, 42, 0.06), s.RGBA(0, 0, 0, 0.35))}
+	cardShadow     = s.BoxShadow{Y: 3, Blur: 14, Color: s.LightDark(s.RGBA(15, 23, 42, 0.055), s.RGBA(0, 0, 0, 0.36))}
 	heroShadow     = s.BoxShadow{Y: 8, Blur: 24, Color: s.LightDark(s.RGBA(15, 23, 42, 0.08), s.RGBA(0, 0, 0, 0.42))}
-	floatBarShadow = s.BoxShadow{Y: 12, Blur: 32, Color: s.LightDark(s.RGBA(15, 23, 42, 0.13), s.RGBA(0, 0, 0, 0.52))}
+	floatBarShadow = s.BoxShadow{Y: 12, Blur: 32, Color: s.LightDark(s.RGBA(15, 23, 42, 0.12), s.RGBA(0, 0, 0, 0.54))}
 
 	// Translucent white/charcoal floating pills so cards soften behind the dock.
-	floatBarBg = s.LightDark(s.RGBA(255, 255, 255, 0.94), s.RGBA(22, 24, 29, 0.92))
+	floatBarBg = s.LightDark(s.RGBA(255, 255, 255, 0.9), s.RGBA(20, 23, 29, 0.86))
 )
 
 var (

@@ -54,8 +54,7 @@ func (a *App) View() {
 	ui.Box().BaseStyle(colBase).Style(
 		filled,
 		s.Overflow(s.Clip),
-		ui.GradientFill(ui.LinearGradient{From: backdropFrom, To: backdropTo, Angle: 180}),
-	).Children(func() {
+	).Draw(drawArchitecturalBackdrop).Children(func() {
 		// Scrollable card workspace fills the window so content passes cleanly behind floating bars.
 		layout.ScrollArea(func() {
 			ui.Column().BaseStyle(colBase, s.Align(s.Center)).Style(fillW, s.Padding(72, 24, 96, 24)).Children(func() {

@@ -12,7 +12,7 @@ import (
 
 func (a *App) updatesPage() {
 	ui.Column().BaseStyle(colBase, s.Gap(16)).Style(fillW).Children(func() {
-		floatHeroCard().BaseStyle(rowBase, s.Gap(12), s.Padding(16, 20)).Style(fillW).Children(func() {
+		ui.Box().BaseStyle(rowBase, s.Gap(12), s.Padding(10, 6, 6, 6)).Style(fillW).Children(func() {
 			ui.Column().BaseStyle(colBase, s.Gap(2)).Style(flexGrow).Children(func() {
 				ui.Text(func() string {
 					if n := a.pendingUpdates.Get(); n > 0 {

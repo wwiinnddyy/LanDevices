@@ -31,7 +31,8 @@ func (a *App) overviewPage() {
 }
 
 func (a *App) overviewHero() {
-	floatHeroCard().BaseStyle(s.Direction(s.Horizontal), s.Align(s.Center), s.Gap(18), s.Padding(14, 18)).Style(fillW).Children(func() {
+	// Open hero sitting directly over the architectural backdrop (no redundant outer box).
+	ui.Box().BaseStyle(s.Direction(s.Horizontal), s.Align(s.Center), s.Gap(24), s.Padding(8, 6, 12, 6)).Style(fillW).Children(func() {
 		ui.Box().BaseStyle(s.Width(272)).Style(noShrink).Children(func() {
 			dashboard.HealthRing(func() float64 { return float64(a.healthScore.Get()) }, dashboard.HealthRingOptions{
 				Label: "本机健康评分",

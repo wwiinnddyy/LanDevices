@@ -98,21 +98,11 @@ func iconTile(name string, ink s.Color) ui.Element {
 
 func floatCard() ui.Element {
 	return ui.Column().Style(
-		s.Background(s.Palette.Background),
+		s.Background(frostedCardBg),
 		s.BorderWidth(1),
-		s.BorderColor(s.Palette.Border.Alpha(0.85)),
+		s.BorderColor(frostedCardBorder),
 		s.Radius(kit.Radius(1.25)),
 		s.Shadow(cardShadow),
-	)
-}
-
-func floatHeroCard() ui.Element {
-	return ui.Column().Style(
-		s.Background(s.Palette.Background),
-		s.BorderWidth(1),
-		s.BorderColor(s.Palette.Border.Alpha(0.75)),
-		s.Radius(kit.Radius(1.5)),
-		s.Shadow(heroShadow),
 	)
 }
 

@@ -29,7 +29,7 @@ func (a *App) logsPage() {
 	)
 
 	ui.Column().BaseStyle(colBase, s.Gap(16)).Style(fillW).Children(func() {
-		floatHeroCard().BaseStyle(rowBase, s.Gap(12), s.Padding(12, 16), s.Wrap(true)).Style(fillW).Children(func() {
+		ui.Box().BaseStyle(rowBase, s.Gap(12), s.Padding(8, 4, 4, 4), s.Wrap(true)).Style(fillW).Children(func() {
 			ui.Box().BaseStyle(s.Width(250)).Style(noShrink).Children(func() {
 				input.SearchInput(a.logQuery, input.SearchInputOptions{Placeholder: "搜索事件或目标…"})
 			})
