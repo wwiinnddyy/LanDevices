@@ -36,6 +36,7 @@ var toolSubItems = []submenuItem{
 	{ID: PageFreeze, Label: "冰点还原", Desc: "重启自动恢复基准状态", Icon: "snowflake"},
 	{ID: PageRemote, Label: "远程协助", Desc: "点对点加密直连桌面", Icon: "tv-minimal-play"},
 	{ID: PageUSB, Label: "U盘助手", Desc: "接入弹窗与快速查杀", Icon: "usb"},
+	{ID: PageNetDiag, Label: "网络排障", Desc: "连通诊断、端口与服务", Icon: "wifi"},
 }
 
 var moreSubItems = []submenuItem{
@@ -47,7 +48,7 @@ var moreSubItems = []submenuItem{
 
 func pageMenuGroup(page string) string {
 	switch page {
-	case PageFreeze, PageRemote, PageUSB:
+	case PageFreeze, PageRemote, PageUSB, PageNetDiag:
 		return "menu:tools"
 	case PagePolicies, PageLogs, PageUpdates, PageSettings:
 		return "menu:more"
@@ -102,6 +103,8 @@ func (a *App) View() {
 								a.remotePage()
 							case PageUSB:
 								a.usbPage()
+							case PageNetDiag:
+								a.netDiagPage()
 							case PageDevice:
 								a.devicePage()
 							case PagePolicies:

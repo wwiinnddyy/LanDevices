@@ -19,6 +19,7 @@ import (
 	"github.com/wwiinnddyy/LanDevices/server/internal/auth"
 	"github.com/wwiinnddyy/LanDevices/server/internal/patrol"
 	"github.com/wwiinnddyy/LanDevices/server/internal/rbac"
+	"github.com/wwiinnddyy/LanDevices/server/internal/relay"
 	"github.com/wwiinnddyy/LanDevices/server/internal/signaling"
 	"github.com/wwiinnddyy/LanDevices/server/internal/store"
 )
@@ -30,6 +31,8 @@ type Config struct {
 	LogtoAppID    string
 	LogtoAudience string
 	STUNAddr      string
+	ClientVersion string
+	ClientNotes   string
 	DevAuthMode   bool
 	WebFS         fs.FS
 }
@@ -40,6 +43,7 @@ type Server struct {
 	verifier  *auth.Verifier
 	patrol    *patrol.Hub
 	signaling *signaling.Hub
+	relay     *relay.Hub
 	cfg       Config
 	mux       *http.ServeMux
 }
@@ -64,6 +68,7 @@ func New(st store.Store, verifier *auth.Verifier, cfg Config) *Server {
 		verifier:  verifier,
 		patrol:    patrol.NewHub(),
 		signaling: signaling.NewHub(),
+		relay:     relay.NewHub(),
 		cfg:       cfg,
 		mux:       http.NewServeMux(),
 	}
@@ -95,9 +100,10 @@ func (s *Server) routes() {
 	s.mux.HandleFunc("GET /api/v1/orgs", s.requireUser(s.handleListOrgs))
 	s.mux.HandleFunc("POST /api/v1/orgs", s.requireUser(s.handleCreateOrg))
 
-	// Same-account device discovery & P2P hole-punch signaling (strictly isolated by userID)
+	// Same-account device discovery, P2P hole-punch signaling & encrypted relay fallback
 	s.mux.HandleFunc("GET /api/v1/p2p/peers", s.requireUser(s.handleP2PPeers))
 	s.mux.HandleFunc("GET /api/v1/p2p/ws", s.requireUser(s.handleP2PWS))
+	s.mux.HandleFunc("GET /api/v1/p2p/relay/{sessionID}", s.requireUser(s.handleP2PRelayWS))
 
 	// Organization-scoped RBAC endpoints
 	s.mux.HandleFunc("GET /api/v1/orgs/{orgID}/overview", s.requireOrgPerm(rbac.PermOrgRead, s.handleOverview))
@@ -154,13 +160,23 @@ func (s *Server) handleHealth(w http.ResponseWriter, r *http.Request) {
 
 func (s *Server) handleMeta(w http.ResponseWriter, _ *http.Request) {
 	writeJSON(w, http.StatusOK, map[string]any{
-		"brand":         s.cfg.BrandName,
-		"auth_endpoint": s.cfg.LogtoEndpoint,
-		"auth_app_id":   s.cfg.LogtoAppID,
-		"auth_audience": s.cfg.LogtoAudience,
-		"stun_addr":     s.cfg.STUNAddr,
-		"dev_auth_mode": s.cfg.DevAuthMode,
+		"brand":          s.cfg.BrandName,
+		"auth_endpoint":  s.cfg.LogtoEndpoint,
+		"auth_app_id":    s.cfg.LogtoAppID,
+		"auth_audience":  s.cfg.LogtoAudience,
+		"stun_addr":      s.cfg.STUNAddr,
+		"relay_enabled":  true,
+		"client_version": s.cfg.ClientVersion,
+		"client_notes":   s.cfg.ClientNotes,
+		"dev_auth_mode":  s.cfg.DevAuthMode,
 	})
+}
+
+func (s *Server) handleP2PRelayWS(w http.ResponseWriter, r *http.Request) {
+	p := principalFrom(r)
+	sessionID := r.PathValue("sessionID")
+	role := r.URL.Query().Get("role")
+	s.relay.ServeWS(w, r, p.UserID, sessionID, role)
 }
 
 func (s *Server) handleP2PPeers(w http.ResponseWriter, r *http.Request) {

@@ -368,6 +368,31 @@ func (a *App) settingsPage() {
 					})
 					cleanSwitch("启动时自动体检", a.autoScan, a.persistUIPrefs)
 				})
+
+				ui.Box().BaseStyle(rowBase, s.Gap(12)).Style(fillW).Children(func() {
+					ui.Column().BaseStyle(colBase, s.Gap(2)).Style(flexGrow).Children(func() {
+						ui.Text("定时巡检").Style(bold, s.FontSize(kit.Rem(0.92)))
+						kit.Muted("按周期在后台自动执行本机体检并在异常时发出通知。").Style(s.FontSize(kit.Rem(0.8)))
+					})
+					seg := choice.Segments("定时巡检周期", []string{"关闭", "每天", "每周"}, a.scheduleMode)
+					seg.OnChange(a.persistUIPrefs)
+				})
+
+				ui.Box().BaseStyle(rowBase, s.Gap(12)).Style(fillW).Children(func() {
+					ui.Column().BaseStyle(colBase, s.Gap(2)).Style(flexGrow).Children(func() {
+						ui.Text("定时安全清理").Style(bold, s.FontSize(kit.Rem(0.92)))
+						kit.Muted("执行定时巡检时顺带清理安全级临时缓存。").Style(s.FontSize(kit.Rem(0.8)))
+					})
+					cleanSwitch("定时安全清理", a.scheduleAutoClean, a.persistUIPrefs)
+				})
+
+				ui.Box().BaseStyle(rowBase, s.Gap(12)).Style(fillW).Children(func() {
+					ui.Column().BaseStyle(colBase, s.Gap(2)).Style(flexGrow).Children(func() {
+						ui.Text("运维诊断包").Style(bold, s.FontSize(kit.Rem(0.92)))
+						kit.Muted("打包系统信息、防火墙、启动项、软件清单、端口与近期日志。").Style(s.FontSize(kit.Rem(0.8)))
+					})
+					button.Outline("导出诊断包", a.ExportDiagnosticZip)
+				})
 			})
 		})
 

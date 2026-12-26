@@ -370,6 +370,28 @@ func TestLanDevicesClientFlows(t *testing.T) {
 	assertClean(t, ptt, "usb_popup_window")
 	assertClean(t, tt, "usb")
 
+	// Network & service diagnostics page via 工具箱 submenu.
+	if err := tt.Click("工具箱"); err != nil {
+		t.Fatalf("open tools submenu for netdiag: %v", err)
+	}
+	tt.Frame()
+	if err := tt.Click("网络排障"); err != nil {
+		t.Fatalf("nav netdiag: %v", err)
+	}
+	tt.Frame()
+	if !tt.HasText("网络与服务排障") || !tt.HasText("导出诊断包") {
+		t.Fatalf("netdiag page missing expected controls; texts=%q", tt.Texts())
+	}
+	if err := tt.Click("监听端口"); err != nil {
+		t.Fatalf("tab netdiag ports: %v", err)
+	}
+	tt.Frame()
+	if err := tt.Click("关键服务"); err != nil {
+		t.Fatalf("tab netdiag services: %v", err)
+	}
+	tt.Frame()
+	assertClean(t, tt, "netdiag")
+
 	// Cleaner page real scan & clean on isolated temp dir.
 	if err := tt.Click("垃圾清理"); err != nil {
 		t.Fatalf("nav cleaner: %v", err)
@@ -559,12 +581,15 @@ func TestLanDevicesClientFlows(t *testing.T) {
 		t.Fatalf("nav updates from settings: %v", err)
 	}
 	tt.Frame()
-	if err := tt.Click("全部更新"); err != nil {
-		t.Fatalf("install all updates: %v", err)
+	if !tt.HasText("当前客户端组件均为最新状态") || !tt.HasText("检查更新") {
+		t.Errorf("expected real honest updates view; texts=%q", tt.Texts())
 	}
-	tt.Advance(2 * time.Second)
-	if !tt.HasText("当前客户端组件均为最新状态") {
-		t.Errorf("expected updates completed; texts=%q", tt.Texts())
+	if err := tt.Click("检查更新"); err != nil {
+		t.Fatalf("click check real updates: %v", err)
+	}
+	tt.Frame()
+	if !tt.HasText("尚未配置更新服务地址") {
+		t.Errorf("expected honest unconfigured update server message; texts=%q", tt.Texts())
 	}
 	assertClean(t, tt, "updates")
 }

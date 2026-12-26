@@ -38,6 +38,8 @@ func main() {
 	logtoNativeAppID := envOr("LOGTO_NATIVE_APP_ID", "6534jktc12qwmxc4lzr8l")
 	stunBind := strings.TrimSpace(os.Getenv("STUN_ADDR"))
 	stunPublic := strings.TrimSpace(os.Getenv("STUN_PUBLIC_ADDR"))
+	clientVer := strings.TrimSpace(os.Getenv("CLIENT_LATEST_VERSION"))
+	clientNotes := strings.TrimSpace(os.Getenv("CLIENT_RELEASE_NOTES"))
 
 	ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGINT, syscall.SIGTERM)
 	defer stop()
@@ -87,6 +89,8 @@ func main() {
 			LogtoAppID:    logtoAppID,
 			LogtoAudience: logtoAudience,
 			STUNAddr:      stunPublic,
+			ClientVersion: clientVer,
+			ClientNotes:   clientNotes,
 			DevAuthMode:   devAuth,
 			WebFS:         webFS,
 		}),

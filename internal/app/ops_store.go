@@ -1,6 +1,8 @@
 package app
 
 import (
+	"archive/zip"
+	"bytes"
 	"encoding/csv"
 	"encoding/json"
 	"fmt"
@@ -131,4 +133,65 @@ func formatSoftwareCSV(items []sysops.SoftwareItem) ([]byte, error) {
 	}
 	w.Flush()
 	return []byte(b.String()), w.Error()
+}
+
+func buildDiagnosticZip(
+	info sysinfo.Info,
+	fw sysops.FirewallStatus,
+	startup []sysops.StartupItem,
+	software []sysops.SoftwareItem,
+	ports []sysops.ListeningPort,
+	services []sysops.ServiceStatus,
+	logs []LogEntry,
+	policies []Policy,
+) ([]byte, error) {
+	var buf bytes.Buffer
+	zw := zip.NewWriter(&buf)
+
+	addJSON := func(name string, v any) error {
+		f, err := zw.Create(name)
+		if err != nil {
+			return err
+		}
+		enc := json.NewEncoder(f)
+		enc.SetIndent("", "  ")
+		return enc.Encode(v)
+	}
+	addText := func(name, content string) error {
+		f, err := zw.Create(name)
+		if err != nil {
+			return err
+		}
+		_, err = f.Write([]byte(content))
+		return err
+	}
+
+	if err := addJSON("system_info.json", info); err != nil {
+		return nil, err
+	}
+	if err := addJSON("firewall.json", fw); err != nil {
+		return nil, err
+	}
+	if err := addJSON("startup_items.json", startup); err != nil {
+		return nil, err
+	}
+	if err := addJSON("software_inventory.json", software); err != nil {
+		return nil, err
+	}
+	if err := addJSON("listening_ports.json", ports); err != nil {
+		return nil, err
+	}
+	if err := addJSON("services.json", services); err != nil {
+		return nil, err
+	}
+	if err := addJSON("policies.json", policies); err != nil {
+		return nil, err
+	}
+	if err := addText("logs.txt", formatLogsExport(info, logs)); err != nil {
+		return nil, err
+	}
+	if err := zw.Close(); err != nil {
+		return nil, err
+	}
+	return buf.Bytes(), nil
 }

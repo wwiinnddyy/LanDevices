@@ -16,12 +16,23 @@ func (a *App) updatesPage() {
 			ui.Column().BaseStyle(colBase, s.Gap(2)).Style(flexGrow).Children(func() {
 				ui.Text(func() string {
 					if n := a.pendingUpdates.Get(); n > 0 {
-						return fmt.Sprintf("发现 %d 项可更新组件（本地示例清单）", n)
+						return fmt.Sprintf("发现 %d 项可更新组件", n)
 					}
 					return "当前客户端组件均为最新状态"
 				}).Style(bold, s.FontSize(kit.Rem(1.02)))
-				kit.Muted("后续接入更新源与集控分发服务后将执行真实下载与签名校验。").Style(s.FontSize(kit.Rem(0.8)))
+				kit.Muted(func() string {
+					if msg := a.updateCheckMsg.Get(); msg != "" {
+						return msg
+					}
+					return "可联网检查客户端版本与内置防护规则库更新，下载时自动校验完整性。"
+				}).Style(s.FontSize(kit.Rem(0.8)))
 			})
+			button.Outline(func() string {
+				if a.updateChecking.Get() {
+					return "检查中…"
+				}
+				return "检查更新"
+			}, a.CheckRealUpdates)
 			ui.Show(func() bool { return a.pendingUpdates.Get() > 0 }, func() {
 				button.Solid("全部更新", a.InstallAllUpdates)
 			})
@@ -29,7 +40,7 @@ func (a *App) updatesPage() {
 
 		ui.Show(func() bool { return a.pendingUpdates.Get() == 0 }, func() {
 			floatCard().BaseStyle(s.Padding(12)).Style(fillW).Children(func() {
-				feedback.SuccessState("所有更新均已完成", "当前客户端组件与安全基线规则均处于最新示例版本。", "", nil)
+				feedback.SuccessState("当前已是最新状态", "客户端主体与本地防护规则库均正常就绪，可在配置服务地址后随时检查新版本。", "", nil)
 			})
 		})
 
@@ -52,7 +63,7 @@ func (a *App) updatesPage() {
 
 						switch u.State {
 						case UpdateInstalled:
-							kit.Chip("已安装", s.Palette.Success)
+							kit.Chip("已就绪", s.Palette.Success)
 						case UpdateInstalling:
 							ui.Box().BaseStyle(rowBase, s.Gap(10)).Style(s.Width(170), noShrink).Children(func() {
 								feedback.ProgressRing(u.Name+"更新", u.Progress, feedback.ProgressRingOptions{Format: "%.0f%%"}).Style(s.Size(44, 44))

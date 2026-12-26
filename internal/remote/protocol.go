@@ -30,12 +30,17 @@ const (
 )
 
 const (
-	msgAuthReq  byte = 1
-	msgAuthResp byte = 2
-	msgFrame    byte = 3
-	msgInput    byte = 4
-	msgPing     byte = 5
-	msgPong     byte = 6
+	msgAuthReq   byte = 1
+	msgAuthResp  byte = 2
+	msgFrame     byte = 3
+	msgInput     byte = 4
+	msgPing      byte = 5
+	msgPong      byte = 6
+	msgClipSync  byte = 7
+	msgFileBegin byte = 8
+	msgFileChunk byte = 9
+	msgFileEnd   byte = 10
+	msgFileAck   byte = 11
 )
 
 // InputKind identifies a remote mouse or keyboard event forwarded over QUIC.

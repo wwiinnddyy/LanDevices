@@ -9,6 +9,7 @@ import (
 	"github.com/egoist/mygo"
 	"github.com/egoist/mygo/ui"
 	"github.com/wwiinnddyy/LanDevices/internal/app"
+	"github.com/wwiinnddyy/LanDevices/internal/sysops"
 	"github.com/wwiinnddyy/LanDevices/resources"
 )
 
@@ -36,7 +37,25 @@ func trayIconPNG() []byte {
 }
 
 func main() {
-	console := app.New()
+	var bringToFrontFn func()
+	lock, ok := sysops.AcquireSingleInstance(func() {
+		if bringToFrontFn != nil {
+			bringToFrontFn()
+		}
+	})
+	if !ok {
+		return
+	}
+	defer lock.Release()
+
+	console := app.NewWithOptions(app.Options{
+		Notify: func(title, body string) {
+			_ = mygo.NewNotification(mygo.NotificationOptions{
+				Title: title,
+				Body:  body,
+			}).Show()
+		},
+	})
 	defer console.ShutdownRemote()
 	mygo.App.WhenReady(func() {
 		w := mygo.NewWindow(mygo.WindowOptions{
@@ -119,6 +138,7 @@ func main() {
 			w.Show()
 			w.Focus()
 		}
+		bringToFrontFn = bringToFront
 		console.SetWindowActions(app.WindowActions{
 			Minimize:       w.Minimize,
 			ToggleMaximize: w.ToggleMaximize,

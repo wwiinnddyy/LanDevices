@@ -2,8 +2,10 @@ package app
 
 import (
 	"context"
+	"encoding/json"
 	"fmt"
 	"image"
+	"net/http"
 	"os"
 	"slices"
 	"strings"
@@ -51,6 +53,7 @@ type Options struct {
 	PoliciesPath      string
 	SysOps            sysops.Provider
 	CollectInfo       func() sysinfo.Info
+	Notify            func(title, body string)
 	Window            WindowActions
 	USBPopup          USBPopupActions
 }
@@ -67,6 +70,9 @@ type App struct {
 	authProvider auth.Provider
 	sysOps       sysops.Provider
 	collectInfo  func() sysinfo.Info
+	notifyFn     func(title, body string)
+	alertLast    map[string]time.Time
+	highCPUTicks int
 	winActions   WindowActions
 	usbPopupAct  USBPopupActions
 	maximized    *ui.Signal[bool]
@@ -87,6 +93,25 @@ type App struct {
 	killConfirmOpen  *ui.Signal[bool]
 	killTargetPID    *ui.Signal[int]
 	killTargetName   *ui.Signal[string]
+
+	// Network & service diagnostics
+	netTab         *ui.Signal[string] // "连通诊断" | "监听端口" | "关键服务"
+	netChecks      *ui.Signal[[]sysops.DiagCheck]
+	netPorts       *ui.Signal[[]sysops.ListeningPort]
+	netServices    *ui.Signal[[]sysops.ServiceStatus]
+	netChecking    *ui.Signal[bool]
+	netLastCheckAt *ui.Signal[string]
+	portQuery      *ui.Signal[string]
+	portsLoaded    bool
+	svcsLoaded     bool
+
+	// Real update checks & schedule
+	updateChecking    *ui.Signal[bool]
+	updateCheckMsg    *ui.Signal[string]
+	scheduleMode      *ui.Signal[string] // "关闭" | "每天" | "每周"
+	scheduleAutoClean *ui.Signal[bool]
+	lastScheduleAt    int64
+	cancelSchedLoop   context.CancelFunc
 
 	// Outbound management & remote patrol connection
 	agentConnected    *ui.Signal[bool]
@@ -373,6 +398,8 @@ func NewWithOptions(opts Options) *App {
 		authProvider:   ap,
 		sysOps:         opsProv,
 		collectInfo:    collect,
+		notifyFn:       opts.Notify,
+		alertLast:      map[string]time.Time{},
 		winActions:     opts.Window,
 		usbPopupAct:    opts.USBPopup,
 		maximized:      ui.NewSignal(false),
@@ -510,6 +537,18 @@ func NewWithOptions(opts Options) *App {
 		killConfirmOpen: ui.NewSignal(false),
 		killTargetPID:   ui.NewSignal(0),
 		killTargetName:  ui.NewSignal(""),
+		netTab:            ui.NewSignal("连通诊断"),
+		netChecks:         ui.NewSignalFunc([]sysops.DiagCheck{}, slices.Equal),
+		netPorts:          ui.NewSignalFunc([]sysops.ListeningPort{}, slices.Equal),
+		netServices:       ui.NewSignalFunc([]sysops.ServiceStatus{}, slices.Equal),
+		netChecking:       ui.NewSignal(false),
+		netLastCheckAt:    ui.NewSignal(""),
+		portQuery:         ui.NewSignal(""),
+		updateChecking:    ui.NewSignal(false),
+		updateCheckMsg:    ui.NewSignal(""),
+		scheduleMode:      ui.NewSignal(schedModeOr(prefs.ScheduleMode)),
+		scheduleAutoClean: ui.NewSignal(boolOr(prefs.ScheduleAutoClean, false)),
+		lastScheduleAt:    prefs.LastScheduleAt,
 		agentConnected:    ui.NewSignal(false),
 		agentServerURL:    ui.NewSignal(""),
 		agentEnrollToken:  ui.NewSignal(""),
@@ -625,6 +664,20 @@ func NewWithOptions(opts Options) *App {
 						a.rcHostFrames.Set(hi.FramesSent)
 						a.appendLog("远控", LogInfo, a.hostInfo.Peek().Hostname, msg)
 						a.showNotice(LogInfo, msg)
+						if strings.Contains(msg, "主控端已连接") {
+							a.notifyAlert("remote-conn", "远程协助提醒", msg)
+						}
+					})
+				},
+				OnClipboard: func(text string) {
+					mygo.Clipboard.WriteText(text)
+					a.post(func() { a.showNotice(LogInfo, "已同步对端剪贴板内容") })
+				},
+				OnFileReceived: func(name, saved string) {
+					a.post(func() {
+						a.appendLog("远控", LogOK, name, "已接收文件："+saved)
+						a.showNotice(LogOK, "已接收文件："+name)
+						a.notifyAlert("recv-"+name, "收到远程文件", name+" 已保存至下载目录")
 					})
 				},
 			}
@@ -926,6 +979,41 @@ func (a *App) pushPerfSample(info sysinfo.Info) {
 	}
 	a.cpuHistory.Set(cpuNext)
 	a.memHistory.Set(memNext)
+	if info.UsedCPUPct >= 90 {
+		a.highCPUTicks++
+		if a.highCPUTicks >= 3 {
+			a.notifyAlert("cpu-high", "资源占用告警", fmt.Sprintf("CPU 占用持续偏高（当前 %.1f%%）", info.UsedCPUPct))
+		}
+	} else {
+		a.highCPUTicks = 0
+	}
+	if info.TotalDisk > 0 && info.UsedDiskPct >= 90 {
+		a.notifyAlert("disk-high", "磁盘空间告警", fmt.Sprintf("系统盘 %s 使用率已达 %.1f%%，建议及时清理", info.DiskPath, info.UsedDiskPct))
+	}
+}
+
+func (a *App) notifyAlert(key, title, body string) {
+	if a.notifyFn == nil {
+		return
+	}
+	now := time.Now()
+	if a.alertLast == nil {
+		a.alertLast = map[string]time.Time{}
+	}
+	if prev, ok := a.alertLast[key]; ok && now.Sub(prev) < 2*time.Minute {
+		return
+	}
+	a.alertLast[key] = now
+	go a.notifyFn(title, body)
+}
+
+func schedModeOr(m string) string {
+	switch m {
+	case "每天", "每周":
+		return m
+	default:
+		return "关闭"
+	}
 }
 
 // TogglePerfSampling pauses or resumes periodic CPU/memory dashboard sampling.
@@ -973,6 +1061,22 @@ func (a *App) StartBackgroundServices() {
 	}
 	if a.authState.Peek() == string(auth.StateSignedIn) && a.effectiveP2PServerURL() != "" {
 		a.StartP2PDiscovery()
+	}
+	if a.cancelSchedLoop == nil {
+		ctx, cancel := context.WithCancel(context.Background())
+		a.cancelSchedLoop = cancel
+		go func() {
+			t := time.NewTicker(5 * time.Minute)
+			defer t.Stop()
+			for {
+				select {
+				case <-ctx.Done():
+					return
+				case <-t.C:
+					a.checkScheduledMaintenance()
+				}
+			}
+		}()
 	}
 	if a.usbMonitor != nil {
 		a.usbMonitor.Start(func(ev usb.Event) {
@@ -1528,6 +1632,9 @@ func (a *App) RunCheckAction(action string) {
 		a.activePage.Set(PageCleaner)
 	case "goto_updates":
 		a.activePage.Set(PageUpdates)
+	case "goto_av":
+		a.activePage.Set(PageAntivirus)
+		a.EnsureAVStatus()
 	case "goto_policies":
 		a.activePage.Set(PagePolicies)
 	}
@@ -1568,71 +1675,164 @@ func (a *App) SavePolicies() {
 	a.showNotice(LogOK, msg)
 }
 
-func (a *App) InstallUpdate(id string) {
-	cur := slices.Clone(a.updates.Peek())
-	idx := -1
-	for i := range cur {
-		if cur[i].ID == id {
-			idx = i
-			break
-		}
-	}
-	if idx < 0 || cur[idx].State != UpdateAvailable {
+func (a *App) CheckRealUpdates() {
+	if a.updateChecking.Peek() {
 		return
 	}
-	cur[idx].State = UpdateInstalling
-	cur[idx].Progress = 0.25
-	name := cur[idx].Name
-	a.updates.Set(cur)
+	srvURL := strings.TrimRight(a.effectiveP2PServerURL(), "/")
+	if srvURL == "" {
+		a.updateCheckMsg.Set("尚未配置更新服务地址，请在「设置 → 集控服务」或「远程协助 → 同账号设备」中填写服务地址。")
+		a.showNotice(LogInfo, "未配置更新服务地址，当前仅展示本地组件状态")
+		return
+	}
+	a.updateChecking.Set(true)
+	a.updateCheckMsg.Set("正在联网检查客户端版本与规则库…")
 
-	var tick func(float64)
-	tick = func(next float64) {
-		items := slices.Clone(a.updates.Peek())
-		pos := -1
-		for i := range items {
-			if items[i].ID == id {
-				pos = i
-				break
+	go func() {
+		ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+		defer cancel()
+		hc := &http.Client{Timeout: 8 * time.Second}
+
+		var remoteVer, remoteNotes, ruleVer, ruleErrMsg string
+		metaReq, _ := http.NewRequestWithContext(ctx, http.MethodGet, srvURL+"/api/v1/meta", nil)
+		if resp, err := hc.Do(metaReq); err == nil {
+			var m struct {
+				ClientVersion string `json:"client_version"`
+				ClientNotes   string `json:"client_notes"`
 			}
+			if resp.StatusCode == http.StatusOK {
+				_ = json.NewDecoder(resp.Body).Decode(&m)
+				remoteVer = strings.TrimSpace(m.ClientVersion)
+				remoteNotes = strings.TrimSpace(m.ClientNotes)
+			}
+			_ = resp.Body.Close()
 		}
-		if pos < 0 {
+
+		ruleReq, _ := http.NewRequestWithContext(ctx, http.MethodGet, srvURL+"/api/v1/rules/latest", nil)
+		if resp, err := hc.Do(ruleReq); err == nil {
+			var r struct {
+				Version string `json:"version"`
+			}
+			if resp.StatusCode == http.StatusOK {
+				_ = json.NewDecoder(resp.Body).Decode(&r)
+				ruleVer = strings.TrimSpace(r.Version)
+			} else if resp.StatusCode == http.StatusNotFound {
+				ruleErrMsg = "服务端暂无已发布的新规则库"
+			}
+			_ = resp.Body.Close()
+		}
+
+		a.post(func() {
+			a.updateChecking.Set(false)
+			localVer := "0.1.0"
+			clientItem := UpdateItem{
+				ID: "upd-client", Icon: "package", Name: "阑山设备客户端",
+				Version: "当前 " + localVer, Severity: "常规", SizeText: "-",
+				Detail: "已核验服务端信息，当前版本已是最新。", State: UpdateInstalled, Progress: 1,
+			}
+			if remoteVer != "" && remoteVer != localVer {
+				clientItem.Version = localVer + " → " + remoteVer
+				clientItem.Severity = "重要"
+				if remoteNotes != "" {
+					clientItem.Detail = remoteNotes
+				} else {
+					clientItem.Detail = "发现新版本，请前往发布页下载更新包。"
+				}
+				clientItem.State = UpdateAvailable
+				clientItem.Progress = 0
+			}
+
+			localRule := a.avStatus.Peek().SignatureVersion
+			if localRule == "" {
+				localRule = "内置基准"
+			}
+			ruleItem := UpdateItem{
+				ID: "upd-rules", Icon: "shield-check", Name: "内置防护规则库",
+				Version: "当前 " + localRule, Severity: "常规", SizeText: "-",
+				Detail: "规则库处于可用状态。", State: UpdateInstalled, Progress: 1,
+			}
+			if ruleVer != "" && ruleVer != localRule {
+				ruleItem.Version = localRule + " → " + ruleVer
+				ruleItem.Severity = "重要"
+				ruleItem.Detail = "服务端已发布新签名规则，点击更新将自动校验完整性并热加载。"
+				ruleItem.State = UpdateAvailable
+				ruleItem.Progress = 0
+			} else if ruleErrMsg != "" {
+				ruleItem.Detail = ruleErrMsg
+			}
+
+			a.updates.Set([]UpdateItem{clientItem, ruleItem})
+			msg := "已完成检查（" + time.Now().Format("15:04:05") + "）"
+			if a.pendingUpdates.Peek() > 0 {
+				msg = fmt.Sprintf("发现 %d 项可用更新（%s）", a.pendingUpdates.Peek(), time.Now().Format("15:04:05"))
+			}
+			a.updateCheckMsg.Set(msg)
+			a.appendLog("系统", LogInfo, srvURL, msg)
+			a.showNotice(LogInfo, msg)
+		})
+	}()
+}
+
+func (a *App) InstallUpdate(id string) {
+	if id == "upd-rules" {
+		srvURL := strings.TrimRight(a.effectiveP2PServerURL(), "/")
+		if srvURL == "" {
+			a.showNotice(LogWarn, "请先配置服务地址后再更新规则库")
 			return
 		}
-		if next >= 1 {
-			items[pos].Progress = 1
-			items[pos].State = UpdateInstalled
-			a.updates.Set(items)
-			delete(a.cancelUpdate, id)
-			a.appendLog("更新", LogOK, a.hostInfo.Peek().Hostname, "已完成更新（模拟）："+name)
-			a.showNotice(LogOK, "更新已完成（模拟）："+name)
-			if a.pendingUpdates.Peek() == 0 {
-				a.markCheckFixed("chk-update", "本地示例更新已全部完成")
-			}
+		updater, ok := a.avEngine.(interface {
+			UpdateSignaturesFromURL(ctx context.Context, baseURL string) (string, error)
+		})
+		if !ok {
+			a.showNotice(LogInfo, "当前查杀引擎无需远程规则更新")
 			return
 		}
-		items[pos].Progress = next
-		a.updates.Set(items)
-		if a.ctx != nil {
-			a.cancelUpdate[id] = a.ctx.After(180*time.Millisecond, func() { tick(next + 0.3) })
+		cur := slices.Clone(a.updates.Peek())
+		for i := range cur {
+			if cur[i].ID == id {
+				cur[i].State = UpdateInstalling
+				cur[i].Progress = 0.4
+			}
 		}
+		a.updates.Set(cur)
+		go func() {
+			ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+			defer cancel()
+			msg, err := updater.UpdateSignaturesFromURL(ctx, srvURL)
+			a.post(func() {
+				items := slices.Clone(a.updates.Peek())
+				for i := range items {
+					if items[i].ID == id {
+						if err != nil {
+							items[i].State = UpdateAvailable
+							items[i].Progress = 0
+							items[i].Detail = "更新失败：" + err.Error()
+						} else {
+							items[i].State = UpdateInstalled
+							items[i].Progress = 1
+							items[i].Detail = msg
+						}
+					}
+				}
+				a.updates.Set(items)
+				if err != nil {
+					a.showNotice(LogWarn, "规则库更新失败："+err.Error())
+				} else {
+					a.appendLog("安全", LogOK, srvURL, msg)
+					a.showNotice(LogOK, msg)
+				}
+			})
+		}()
+		return
 	}
-	if a.ctx != nil {
-		a.cancelUpdate[id] = a.ctx.After(180*time.Millisecond, func() { tick(0.55) })
-	} else {
-		tick(1)
-	}
+	a.showNotice(LogInfo, "客户端主程序请通过发布页面下载新版本安装包升级")
 }
 
 func (a *App) InstallAllUpdates() {
-	started := 0
 	for _, u := range a.updates.Peek() {
 		if u.State == UpdateAvailable {
 			a.InstallUpdate(u.ID)
-			started++
 		}
-	}
-	if started > 0 {
-		a.showNotice(LogInfo, fmt.Sprintf("正在模拟安装 %d 项更新", started))
 	}
 }
 
@@ -2226,14 +2426,187 @@ func (a *App) applyViewTheme() {
 
 func (a *App) persistUIPrefs() {
 	_ = saveUIPrefs(a.prefsPath, uiPrefs{
-		ThemeMode:    a.themeMode.Peek(),
-		AccentID:     a.accentID.Peek(),
-		CustomHex:    a.customAccentHex.Peek(),
-		CloseToTray:  boolPtr(a.closeToTray.Peek()),
-		SoundEnabled: boolPtr(a.soundEnabled.Peek()),
-		SoundVolume:  floatPtr(a.soundVolume.Peek()),
-		AutoScan:     boolPtr(a.autoScan.Peek()),
+		ThemeMode:         a.themeMode.Peek(),
+		AccentID:          a.accentID.Peek(),
+		CustomHex:         a.customAccentHex.Peek(),
+		CloseToTray:       boolPtr(a.closeToTray.Peek()),
+		SoundEnabled:      boolPtr(a.soundEnabled.Peek()),
+		SoundVolume:       floatPtr(a.soundVolume.Peek()),
+		AutoScan:          boolPtr(a.autoScan.Peek()),
+		ScheduleMode:      a.scheduleMode.Peek(),
+		ScheduleAutoClean: boolPtr(a.scheduleAutoClean.Peek()),
+		LastScheduleAt:    a.lastScheduleAt,
 	})
+}
+
+func (a *App) checkScheduledMaintenance() {
+	mode := a.scheduleMode.Peek()
+	var interval time.Duration
+	switch mode {
+	case "每天":
+		interval = 24 * time.Hour
+	case "每周":
+		interval = 7 * 24 * time.Hour
+	default:
+		return
+	}
+	now := time.Now()
+	if a.lastScheduleAt > 0 && now.Sub(time.Unix(a.lastScheduleAt, 0)) < interval {
+		return
+	}
+	a.lastScheduleAt = now.Unix()
+	a.post(func() {
+		a.persistUIPrefs()
+		a.appendLog("运维", LogInfo, a.hostInfo.Peek().Hostname, "已触发定时巡检（"+mode+"）")
+		a.StartScan()
+		a.notifyAlert("sched-scan", "定时巡检提醒", "已完成例行安全体检，可打开阑山设备查看详情。")
+	})
+}
+
+// ExportDiagnosticZip bundles system info, firewall, startup items, software, ports, services, policies, and logs into one ZIP.
+func (a *App) ExportDiagnosticZip() {
+	defaultName := "LanDevices-diag-" + time.Now().Format("20060102-150405") + ".zip"
+	info := a.hostInfo.Peek()
+	logs := a.logs.Peek()
+	policies := a.policies.Peek()
+	go func() {
+		fw := a.sysOps.CheckFirewall()
+		startup, _ := a.sysOps.ListStartupItems()
+		software, _ := a.sysOps.ListSoftware()
+		ports, _ := sysops.ListListeningPorts()
+		svcs := sysops.ListKeyServices()
+		blob, err := buildDiagnosticZip(info, fw, startup, software, ports, svcs, logs, policies)
+		if err != nil {
+			a.post(func() { a.showNotice(LogErr, "生成诊断包失败："+err.Error()) })
+			return
+		}
+		path, dErr := mygo.Dialog.Save(mygo.SaveDialogOptions{
+			Title:       "导出设备运维诊断包",
+			DefaultPath: defaultName,
+			Filters:     []mygo.FileFilter{{Name: "ZIP 诊断包", Extensions: []string{"zip"}}},
+		})
+		if dErr != nil || path == "" {
+			return
+		}
+		if wErr := os.WriteFile(path, blob, 0o600); wErr != nil {
+			a.post(func() { a.showNotice(LogErr, "保存诊断包失败："+wErr.Error()) })
+			return
+		}
+		a.post(func() {
+			a.appendLog("运维", LogOK, path, "已导出设备运维诊断包")
+			a.showNotice(LogOK, "已导出诊断包至："+path)
+		})
+	}()
+}
+
+// EnsureNetDiagTab lazily populates listening ports or service status when those tabs open.
+func (a *App) EnsureNetDiagTab(tab string) {
+	switch tab {
+	case "监听端口":
+		if !a.portsLoaded {
+			a.portsLoaded = true
+			a.RefreshListeningPorts()
+		}
+	case "关键服务":
+		if !a.svcsLoaded {
+			a.svcsLoaded = true
+			a.RefreshKeyServices()
+		}
+	}
+}
+
+// RunNetworkDiag executes live DNS, public connectivity, and server reachability checks.
+func (a *App) RunNetworkDiag() {
+	if a.netChecking.Peek() {
+		return
+	}
+	a.netChecking.Set(true)
+	srvURL := a.effectiveP2PServerURL()
+	go func() {
+		ctx, cancel := context.WithTimeout(context.Background(), 12*time.Second)
+		defer cancel()
+		checks := sysops.RunNetworkDiag(ctx, srvURL)
+		a.post(func() {
+			a.netChecks.Set(checks)
+			a.netChecking.Set(false)
+			a.netLastCheckAt.Set(time.Now().Format("15:04:05"))
+			a.appendLog("运维", LogInfo, a.hostInfo.Peek().Hostname, fmt.Sprintf("完成网络连通诊断（%d 项）", len(checks)))
+			a.showNotice(LogOK, "网络连通诊断已完成")
+		})
+	}()
+}
+
+// RefreshListeningPorts enumerates active TCP/UDP listeners.
+func (a *App) RefreshListeningPorts() {
+	go func() {
+		ports, err := sysops.ListListeningPorts()
+		a.post(func() {
+			if err != nil {
+				a.showNotice(LogWarn, "读取监听端口失败："+err.Error())
+				return
+			}
+			if ports == nil {
+				ports = []sysops.ListeningPort{}
+			}
+			a.netPorts.Set(ports)
+		})
+	}()
+}
+
+// RefreshKeyServices refreshes status for key background OS services.
+func (a *App) RefreshKeyServices() {
+	go func() {
+		svcs := sysops.ListKeyServices()
+		a.post(func() {
+			if svcs == nil {
+				svcs = []sysops.ServiceStatus{}
+			}
+			a.netServices.Set(svcs)
+		})
+	}()
+}
+
+// SendRemoteClipboard sends the local system clipboard text to the connected remote peer.
+func (a *App) SendRemoteClipboard() {
+	if !a.rcConnected.Peek() {
+		return
+	}
+	text := mygo.Clipboard.ReadText()
+	if strings.TrimSpace(text) == "" {
+		a.showNotice(LogInfo, "当前本机剪贴板为空")
+		return
+	}
+	go func() {
+		if err := a.remoteClient.SendClipboard(text); err != nil {
+			a.post(func() { a.showNotice(LogWarn, "同步剪贴板失败："+err.Error()) })
+			return
+		}
+		a.post(func() { a.showNotice(LogOK, "已发送本机剪贴板至对端") })
+	}()
+}
+
+// SendRemoteFileDialog opens the native file picker and transfers the selected file over the encrypted session.
+func (a *App) SendRemoteFileDialog() {
+	if !a.rcConnected.Peek() {
+		return
+	}
+	go func() {
+		paths, err := mygo.Dialog.Open(mygo.OpenDialogOptions{
+			Title: "选择要发送到对端的文件",
+		})
+		if err != nil || len(paths) == 0 {
+			return
+		}
+		name, sErr := a.remoteClient.SendFile(paths[0], nil)
+		a.post(func() {
+			if sErr != nil {
+				a.showNotice(LogWarn, "发送文件失败："+sErr.Error())
+				return
+			}
+			a.appendLog("远控", LogOK, name, "已发送文件至对端")
+			a.showNotice(LogOK, "已发送文件："+name)
+		})
+	}()
 }
 
 func (a *App) rebuildAndApplyThemes(id, customHex string) {
@@ -2432,6 +2805,26 @@ func (a *App) ConnectRemote() {
 					a.showNotice(LogInfo, "远程会话已断开")
 				})
 			},
+			OnClipboard: func(text string) {
+				mygo.Clipboard.WriteText(text)
+				a.post(func() { a.showNotice(LogInfo, "已同步对端剪贴板内容") })
+			},
+			OnFileReceived: func(name, saved string) {
+				a.post(func() {
+					a.appendLog("远控", LogOK, name, "已接收文件："+saved)
+					a.showNotice(LogOK, "已接收文件："+name)
+					a.notifyAlert("recv-"+name, "收到远程文件", name+" 已保存至下载目录")
+				})
+			},
+			OnFileAck: func(name string, ok bool, errMsg string) {
+				a.post(func() {
+					if ok {
+						a.showNotice(LogOK, "对端已校验接收："+name)
+					} else {
+						a.showNotice(LogWarn, "对端接收失败："+errMsg)
+					}
+				})
+			},
 		})
 		a.post(func() {
 			a.rcConnecting.Set(false)
@@ -2627,6 +3020,26 @@ func (a *App) ConnectP2PPeer(peer p2p.PeerDevice) {
 					a.showNotice(LogInfo, "远程会话已断开")
 				})
 			},
+			OnClipboard: func(text string) {
+				mygo.Clipboard.WriteText(text)
+				a.post(func() { a.showNotice(LogInfo, "已同步对端剪贴板内容") })
+			},
+			OnFileReceived: func(name, saved string) {
+				a.post(func() {
+					a.appendLog("远控", LogOK, name, "已接收文件："+saved)
+					a.showNotice(LogOK, "已接收文件："+name)
+					a.notifyAlert("recv-"+name, "收到远程文件", name+" 已保存至下载目录")
+				})
+			},
+			OnFileAck: func(name string, ok bool, errMsg string) {
+				a.post(func() {
+					if ok {
+						a.showNotice(LogOK, "对端已校验接收："+name)
+					} else {
+						a.showNotice(LogWarn, "对端接收失败："+errMsg)
+					}
+				})
+			},
 		})
 		a.post(func() {
 			a.rcConnecting.Set(false)
@@ -2689,6 +3102,10 @@ func (a *App) ShutdownRemote() {
 	if a.cancelPerfLoop != nil {
 		a.cancelPerfLoop()
 		a.cancelPerfLoop = nil
+	}
+	if a.cancelSchedLoop != nil {
+		a.cancelSchedLoop()
+		a.cancelSchedLoop = nil
 	}
 	if a.agentClient != nil {
 		a.agentClient.Stop()

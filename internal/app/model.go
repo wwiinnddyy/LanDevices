@@ -14,6 +14,7 @@ const (
 	PageFreeze    = "freeze"
 	PageRemote    = "remote"
 	PageUSB       = "usb"
+	PageNetDiag   = "netdiag"
 	PageDevice    = "device"
 	PagePolicies  = "policies"
 	PageUpdates   = "updates"
@@ -173,21 +174,21 @@ func initialChecks(info sysinfo.Info, fw sysops.FirewallStatus) []CheckItem {
 		{
 			ID:       "chk-av",
 			Icon:     "shield-check",
-			Title:    "实时防护引擎",
-			Detail:   "本地终端防护模块待接入（当前仅本地演示状态）",
+			Title:    "病毒查杀引擎",
+			Detail:   "内置查杀引擎已就绪，可随时执行全盘或自定义扫描",
 			Status:   CheckOK,
 			Weight:   10,
-			FixLabel: "查看防护",
-			Action:   "goto_policies",
+			FixLabel: "去查杀",
+			Action:   "goto_av",
 		},
 		{
 			ID:       "chk-update",
 			Icon:     "package",
-			Title:    "系统与组件更新",
-			Detail:   "发现待确认的客户端组件与安全更新（模拟清单）",
-			Status:   CheckIssue,
+			Title:    "组件与规则库更新",
+			Detail:   "当前客户端版本 0.1.0，可前往软件与更新执行联网核验",
+			Status:   CheckOK,
 			Weight:   6,
-			FixLabel: "去查看",
+			FixLabel: "去检查",
 			Action:   "goto_updates",
 		},
 	}
@@ -261,33 +262,24 @@ func initialPolicies() []Policy {
 func initialUpdates() []UpdateItem {
 	return []UpdateItem{
 		{
-			ID:       "upd-agent-02",
-			Icon:     "refresh-cw",
+			ID:       "upd-client",
+			Icon:     "package",
 			Name:     "阑山设备客户端",
-			Version:  "0.1.0 → 0.1.1（示例）",
-			Severity: "重要",
-			Detail:   "优化垃圾扫描速度与跨平台缓存路径识别规则。",
-			SizeText: "14.2 MB",
-			State:    UpdateAvailable,
+			Version:  "当前 0.1.0",
+			Severity: "常规",
+			Detail:   "点击右上角“检查更新”联网核验服务端发布的最新版本。",
+			SizeText: "-",
+			State:    UpdateInstalled,
+			Progress: 1,
 		},
 		{
-			ID:       "upd-rules-1226",
+			ID:       "upd-rules",
 			Icon:     "shield-check",
-			Name:     "垃圾识别规则库",
-			Version:  "2026.12.26",
+			Name:     "内置防护规则库",
+			Version:  "内置基准",
 			Severity: "常规",
-			Detail:   "新增常见浏览器与桌面应用临时缓存路径定义。",
-			SizeText: "1.8 MB",
-			State:    UpdateAvailable,
-		},
-		{
-			ID:       "upd-sec-base",
-			Icon:     "shield-alert",
-			Name:     "安全基线模板",
-			Version:  "1.0.0",
-			Severity: "常规",
-			Detail:   "当前本机已安装基础跨平台检查模板。",
-			SizeText: "0.6 MB",
+			Detail:   "联网检查时将自动比对规则库版本并在下载前校验完整性。",
+			SizeText: "-",
 			State:    UpdateInstalled,
 			Progress: 1,
 		},

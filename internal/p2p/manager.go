@@ -144,6 +144,8 @@ type Manager struct {
 	cancelLoop  context.CancelFunc
 	peers       []PeerDevice
 	pending     map[string]chan pendingReply
+	relayReqCh  map[string]chan envelope
+	relayReady  map[string]chan envelope
 	activeHosts map[string]*remote.PunchedHostSession
 }
 
@@ -154,6 +156,8 @@ func NewManager(ap auth.Provider, host *remote.Host, cb Callbacks) *Manager {
 		remoteHost:   host,
 		cb:           cb,
 		pending:      map[string]chan pendingReply{},
+		relayReqCh:   map[string]chan envelope{},
+		relayReady:   map[string]chan envelope{},
 		activeHosts:  map[string]*remote.PunchedHostSession{},
 	}
 }
@@ -416,10 +420,67 @@ func (m *Manager) handleEnvelope(ctx context.Context, env envelope) {
 		m.deliverPending(env.SessionID, pendingReply{accepted: true, env: env})
 	case "p2p_reject":
 		m.deliverPending(env.SessionID, pendingReply{accepted: false, env: env})
+	case "p2p_relay_fallback":
+		m.mu.Lock()
+		ch := m.relayReqCh[env.SessionID]
+		m.mu.Unlock()
+		if ch != nil {
+			select {
+			case ch <- env:
+			default:
+			}
+		}
+	case "p2p_relay_ready":
+		m.mu.Lock()
+		ch := m.relayReady[env.SessionID]
+		m.mu.Unlock()
+		if ch != nil {
+			select {
+			case ch <- env:
+			default:
+			}
+		}
 
 	case "p2p_request":
 		go m.handleIncomingRequest(ctx, env)
 	}
+}
+
+func (m *Manager) dialRelayWS(ctx context.Context, sessionID, role string) (*websocket.Conn, error) {
+	m.mu.Lock()
+	cfg := m.cfg
+	m.mu.Unlock()
+	u, err := url.Parse(strings.TrimRight(strings.TrimSpace(cfg.ServerURL), "/"))
+	if err != nil || u.Host == "" {
+		return nil, errors.New("中继服务地址无效")
+	}
+	switch u.Scheme {
+	case "http":
+		u.Scheme = "ws"
+	case "https":
+		u.Scheme = "wss"
+	}
+	u.Path = strings.TrimRight(u.Path, "/") + "/api/v1/p2p/relay/" + url.PathEscape(sessionID)
+	q := u.Query()
+	q.Set("role", role)
+	u.RawQuery = q.Encode()
+
+	hdr := http.Header{}
+	if cfg.DevUser != "" {
+		hdr.Set("X-Dev-User", cfg.DevUser)
+	} else if tp, ok := m.authProvider.(auth.TokenProvider); ok {
+		tok, tErr := tp.EnsureToken(ctx)
+		if tErr != nil {
+			return nil, tErr
+		}
+		hdr.Set("Authorization", "Bearer "+tok)
+	}
+	dialer := websocket.Dialer{HandshakeTimeout: 8 * time.Second}
+	conn, _, err := dialer.DialContext(ctx, u.String(), hdr)
+	if err != nil {
+		return nil, fmt.Errorf("连接加密中继失败：%w", err)
+	}
+	return conn, nil
 }
 
 func (m *Manager) deliverPending(sessionID string, rep pendingReply) {
@@ -490,12 +551,15 @@ func (m *Manager) handleIncomingRequest(parentCtx context.Context, req envelope)
 		return
 	}
 
+	relayCh := make(chan envelope, 1)
 	m.mu.Lock()
 	m.activeHosts[req.SessionID] = ps
+	m.relayReqCh[req.SessionID] = relayCh
 	m.mu.Unlock()
 	defer func() {
 		m.mu.Lock()
 		delete(m.activeHosts, req.SessionID)
+		delete(m.relayReqCh, req.SessionID)
 		m.mu.Unlock()
 		ps.Close()
 	}()
@@ -525,13 +589,69 @@ func (m *Manager) handleIncomingRequest(parentCtx context.Context, req envelope)
 	}
 
 	punchCtx, cancelPunch := context.WithTimeout(sessCtx, 8*time.Second)
-	_, pErr := remote.HolePunch(punchCtx, demux, token, req.Candidates, false)
-	cancelPunch()
-	if pErr != nil {
-		cancelSess()
+	punchDone := make(chan error, 1)
+	go func() {
+		_, pErr := remote.HolePunch(punchCtx, demux, token, req.Candidates, false)
+		punchDone <- pErr
+	}()
+
+	select {
+	case pErr := <-punchDone:
+		cancelPunch()
+		if pErr == nil {
+			<-serveDone
+			return
+		}
+		// Wait briefly for controller to request encrypted relay fallback after punch timeout.
+		select {
+		case <-relayCh:
+		case <-time.After(3 * time.Second):
+			cancelSess()
+			return
+		}
+	case <-relayCh:
+		cancelPunch()
+	case <-sessCtx.Done():
+		cancelPunch()
 		return
 	}
+
+	// Switch transparently to end-to-end encrypted relay (still QUIC + TLS 1.3 + fingerprint pinned).
+	cancelSess()
 	<-serveDone
+	ps.Close()
+
+	wsConn, rErr := m.dialRelayWS(parentCtx, req.SessionID, "host")
+	if rErr != nil {
+		return
+	}
+	relayConn := remote.NewRelayPacketConn(wsConn, "host", "client")
+	relayAuth := randomHex(16)
+	relayPS, pErr := m.remoteHost.PreparePacketSession(relayConn, relayAuth, opts)
+	if pErr != nil {
+		_ = relayConn.Close()
+		return
+	}
+	m.mu.Lock()
+	m.activeHosts[req.SessionID] = relayPS
+	m.mu.Unlock()
+	defer relayPS.Close()
+
+	relayCtx, cancelRelay := context.WithCancel(parentCtx)
+	defer cancelRelay()
+	relayDone := make(chan struct{})
+	go func() {
+		defer close(relayDone)
+		_ = relayPS.Serve(relayCtx)
+	}()
+	_ = m.sendJSON(envelope{
+		Type:        "p2p_relay_ready",
+		SessionID:   req.SessionID,
+		ToID:        req.FromID,
+		AuthCode:    relayAuth,
+		Fingerprint: relayPS.Fingerprint,
+	})
+	<-relayDone
 }
 
 // DialPeer discovers candidates, signals targetID under the same account, executes
@@ -604,28 +724,66 @@ func (m *Manager) DialPeer(
 		return remote.ClientStats{}, "", errors.New(msg)
 	}
 
-	punchCtx, cancelPunch := context.WithTimeout(ctx, 8*time.Second)
+	punchCtx, cancelPunch := context.WithTimeout(ctx, 5*time.Second)
 	peerAddr, err := remote.HolePunch(punchCtx, demux, token, rep.env.Candidates, true)
 	cancelPunch()
-	if err != nil {
-		if cands.SymmetricNAT {
-			return remote.ClientStats{}, "", errors.New("当前网络环境受限，未能完成直接穿透。请尝试同一局域网连接，或后续接入中继服务兜底。")
+	if err == nil {
+		modeLabel := "公网穿透"
+		if peerAddr.IP.IsPrivate() || peerAddr.IP.IsLoopback() {
+			modeLabel = "局域网直连"
 		}
-		return remote.ClientStats{}, "", err
+		stats, cErr := client.ConnectPunched(ctx, demux, peerAddr, rep.env.AuthCode, rep.env.Fingerprint, clientName, cb)
+		if cErr == nil {
+			closeDemux = false
+			return stats, modeLabel, nil
+		}
 	}
 
-	modeLabel := "公网穿透"
-	if peerAddr.IP.IsPrivate() || peerAddr.IP.IsLoopback() {
-		modeLabel = "局域网直连"
-	}
-
-	stats, err := client.ConnectPunched(ctx, demux, peerAddr, rep.env.AuthCode, rep.env.Fingerprint, clientName, cb)
-	if err != nil {
-		return remote.ClientStats{}, "", err
-	}
-	// Ownership of demux transferred to client (closed on Disconnect).
+	// Direct hole punch failed (e.g., strict symmetric NAT) — fall back seamlessly to
+	// the account-scoped encrypted relay carrying opaque QUIC/TLS 1.3 frames.
+	_ = demux.Close()
 	closeDemux = false
-	return stats, modeLabel, nil
+
+	readyCh := make(chan envelope, 1)
+	m.mu.Lock()
+	m.relayReady[sessionID] = readyCh
+	m.mu.Unlock()
+	defer func() {
+		m.mu.Lock()
+		delete(m.relayReady, sessionID)
+		m.mu.Unlock()
+	}()
+
+	if err := m.sendJSON(envelope{
+		Type:      "p2p_relay_fallback",
+		SessionID: sessionID,
+		ToID:      targetID,
+	}); err != nil {
+		return remote.ClientStats{}, "", errors.New("直接穿透失败，且中继请求发送失败")
+	}
+
+	var ready envelope
+	select {
+	case ready = <-readyCh:
+	case <-time.After(8 * time.Second):
+		if cands.SymmetricNAT {
+			return remote.ClientStats{}, "", errors.New("当前网络环境受限，直接穿透与安全中继均未建立连接")
+		}
+		return remote.ClientStats{}, "", errors.New("等待对端切换安全中继超时")
+	case <-ctx.Done():
+		return remote.ClientStats{}, "", ctx.Err()
+	}
+
+	wsConn, rErr := m.dialRelayWS(ctx, sessionID, "client")
+	if rErr != nil {
+		return remote.ClientStats{}, "", rErr
+	}
+	relayConn := remote.NewRelayPacketConn(wsConn, "client", "host")
+	stats, cErr := client.ConnectPacketConn(ctx, relayConn, relayConn.PeerAddr(), ready.AuthCode, ready.Fingerprint, clientName, cb)
+	if cErr != nil {
+		return remote.ClientStats{}, "", cErr
+	}
+	return stats, "安全中继", nil
 }
 
 func (m *Manager) notifyStatus(connected bool, msg string) {

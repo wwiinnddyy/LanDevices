@@ -37,9 +37,13 @@ type ClientStats struct {
 
 // ClientCallbacks receives decoded frames and disconnect notifications off the UI thread.
 type ClientCallbacks struct {
-	OnFrame      func(img *image.RGBA)
-	OnStats      func(stats ClientStats)
-	OnDisconnect func(err error)
+	ReceiveDir     string
+	OnFrame        func(img *image.RGBA)
+	OnStats        func(stats ClientStats)
+	OnDisconnect   func(err error)
+	OnClipboard    func(text string)
+	OnFileReceived func(name, path string)
+	OnFileAck      func(name string, ok bool, errMsg string)
 }
 
 // Client connects directly to another LanDevices Host over QUIC + TLS 1.3 (no relay).
@@ -48,7 +52,7 @@ type Client struct {
 	conn         *quic.Conn
 	ctrlStream   *quic.Stream
 	ownedTr      *quic.Transport
-	ownedDemux   *DemuxConn
+	ownedPktConn net.PacketConn
 	writeMu      sync.Mutex
 	cancel       context.CancelFunc
 	stats        ClientStats
@@ -81,19 +85,25 @@ func (c *Client) Connect(ctx context.Context, rawAddr, password, expectedFingerp
 // ConnectPunched dials peerAddr over an already hole-punched DemuxConn socket,
 // pinning the host's ephemeral TLS certificate fingerprint and authenticating with a one-time secret.
 func (c *Client) ConnectPunched(ctx context.Context, demux *DemuxConn, peerAddr *net.UDPAddr, secret, expectedFingerprint, clientName string, cb ClientCallbacks) (ClientStats, error) {
-	if demux == nil || peerAddr == nil {
-		return ClientStats{}, errors.New("缺少穿透连接参数")
+	return c.ConnectPacketConn(ctx, demux, peerAddr, secret, expectedFingerprint, clientName, cb)
+}
+
+// ConnectPacketConn dials peerAddr over any net.PacketConn (DemuxConn or RelayPacketConn)
+// using identical end-to-end TLS 1.3 certificate fingerprint pinning and one-time auth.
+func (c *Client) ConnectPacketConn(ctx context.Context, pktConn net.PacketConn, peerAddr net.Addr, secret, expectedFingerprint, clientName string, cb ClientCallbacks) (ClientStats, error) {
+	if pktConn == nil || peerAddr == nil {
+		return ClientStats{}, errors.New("缺少穿透或中继连接参数")
 	}
 	if secret == "" {
 		return ClientStats{}, errors.New("缺少一次性会话凭据")
 	}
-	tr := &quic.Transport{Conn: demux}
+	tr := &quic.Transport{Conn: pktConn}
 	dialFn := func(dCtx context.Context, tlsCfg *tls.Config, qCfg *quic.Config) (*quic.Conn, error) {
 		return tr.Dial(dCtx, peerAddr, tlsCfg, qCfg)
 	}
-	stats, err := c.connectQUIC(ctx, dialFn, tr, demux, peerAddr.String(), secret, expectedFingerprint, clientName, cb)
+	stats, err := c.connectQUIC(ctx, dialFn, tr, pktConn, peerAddr.String(), secret, expectedFingerprint, clientName, cb)
 	if err != nil {
-		_ = demux.Close()
+		_ = pktConn.Close()
 		_ = tr.Close()
 		return ClientStats{}, err
 	}
@@ -104,7 +114,7 @@ func (c *Client) connectQUIC(
 	ctx context.Context,
 	dialFn func(context.Context, *tls.Config, *quic.Config) (*quic.Conn, error),
 	ownedTr *quic.Transport,
-	ownedDemux *DemuxConn,
+	ownedPktConn net.PacketConn,
 	displayAddr, password, expectedFingerprint, clientName string,
 	cb ClientCallbacks,
 ) (ClientStats, error) {
@@ -186,7 +196,7 @@ func (c *Client) connectQUIC(
 	c.conn = conn
 	c.ctrlStream = ctrlStream
 	c.ownedTr = ownedTr
-	c.ownedDemux = ownedDemux
+	c.ownedPktConn = ownedPktConn
 	c.cancel = cancel
 	c.stats = stats
 	c.cb = cb
@@ -218,6 +228,41 @@ func (c *Client) SendInput(ev InputEvent) error {
 	return writeMsg(s, msgInput, data)
 }
 
+// SendClipboard pushes UTF-8 text to the remote host over the encrypted control stream.
+func (c *Client) SendClipboard(text string) error {
+	if len(text) > maxClipboardBytes {
+		return errors.New("剪贴板文本超过上限（256 KB）")
+	}
+	c.mu.Lock()
+	s := c.ctrlStream
+	c.mu.Unlock()
+	if s == nil {
+		return errors.New("尚未建立远程连接")
+	}
+	data, err := json.Marshal(clipPayload{Text: text})
+	if err != nil {
+		return err
+	}
+	c.writeMu.Lock()
+	defer c.writeMu.Unlock()
+	return writeMsg(s, msgClipSync, data)
+}
+
+// SendFile streams a local file to the remote host with SHA-256 integrity verification.
+func (c *Client) SendFile(filePath string, onProgress func(sent, total int64)) (string, error) {
+	c.mu.Lock()
+	s := c.ctrlStream
+	c.mu.Unlock()
+	if s == nil {
+		return "", errors.New("尚未建立远程连接")
+	}
+	return streamFileChunks(filePath, func(mt byte, payload []byte) error {
+		c.writeMu.Lock()
+		defer c.writeMu.Unlock()
+		return writeMsg(s, mt, payload)
+	}, onProgress)
+}
+
 // Stats returns a snapshot of the live viewer telemetry.
 func (c *Client) Stats() ClientStats {
 	c.mu.Lock()
@@ -231,16 +276,16 @@ func (c *Client) Disconnect() {
 	conn := c.conn
 	ctrl := c.ctrlStream
 	ownedTr := c.ownedTr
-	ownedDemux := c.ownedDemux
+	ownedPktConn := c.ownedPktConn
 	cancel := c.cancel
-	if conn == nil && ctrl == nil && cancel == nil && ownedTr == nil && ownedDemux == nil {
+	if conn == nil && ctrl == nil && cancel == nil && ownedTr == nil && ownedPktConn == nil {
 		c.mu.Unlock()
 		return
 	}
 	c.conn = nil
 	c.ctrlStream = nil
 	c.ownedTr = nil
-	c.ownedDemux = nil
+	c.ownedPktConn = nil
 	c.cancel = nil
 	c.stats.Connected = false
 	c.mu.Unlock()
@@ -255,8 +300,8 @@ func (c *Client) Disconnect() {
 		_ = conn.CloseWithError(0, "client disconnected")
 	}
 	c.wg.Wait()
-	if ownedDemux != nil {
-		_ = ownedDemux.Close()
+	if ownedPktConn != nil {
+		_ = ownedPktConn.Close()
 	}
 	if ownedTr != nil {
 		_ = ownedTr.Close()
@@ -359,6 +404,12 @@ func (c *Client) recvFrames(ctx context.Context, conn *quic.Conn) {
 
 func (c *Client) recvControl(ctx context.Context, stream *quic.Stream) {
 	defer c.wg.Done()
+	c.mu.Lock()
+	cbInit := c.cb
+	c.mu.Unlock()
+	recv := newFileReceiver(cbInit.ReceiveDir, cbInit.OnFileReceived)
+	defer recv.closeAll()
+
 	for {
 		mt, body, err := readMsg(stream)
 		if err != nil {
@@ -367,19 +418,51 @@ func (c *Client) recvControl(ctx context.Context, stream *quic.Stream) {
 			}
 			return
 		}
-		if mt == msgPong && len(body) >= 8 {
-			sent := int64(binary.BigEndian.Uint64(body[:8]))
-			rtt := time.Now().UnixMilli() - sent
-			if rtt < 0 {
-				rtt = 0
+		switch mt {
+		case msgPong:
+			if len(body) >= 8 {
+				sent := int64(binary.BigEndian.Uint64(body[:8]))
+				rtt := time.Now().UnixMilli() - sent
+				if rtt < 0 {
+					rtt = 0
+				}
+				c.mu.Lock()
+				c.stats.RTTMs = rtt
+				cb := c.cb
+				st := c.stats
+				c.mu.Unlock()
+				if cb.OnStats != nil {
+					cb.OnStats(st)
+				}
 			}
+		case msgClipSync:
 			c.mu.Lock()
-			c.stats.RTTMs = rtt
-			cb := c.cb
-			st := c.stats
+			fn := c.cb.OnClipboard
 			c.mu.Unlock()
-			if cb.OnStats != nil {
-				cb.OnStats(st)
+			if fn != nil && len(body) <= maxClipboardBytes+64 {
+				var cp clipPayload
+				if json.Unmarshal(body, &cp) == nil {
+					fn(cp.Text)
+				}
+			}
+		case msgFileBegin:
+			_ = recv.handleBegin(body)
+		case msgFileChunk:
+			_ = recv.handleChunk(body)
+		case msgFileEnd:
+			ack, _ := recv.handleEnd(body)
+			c.writeMu.Lock()
+			_ = writeJSON(stream, msgFileAck, ack)
+			c.writeMu.Unlock()
+		case msgFileAck:
+			var ack fileAckMsg
+			if json.Unmarshal(body, &ack) == nil {
+				c.mu.Lock()
+				fn := c.cb.OnFileAck
+				c.mu.Unlock()
+				if fn != nil {
+					fn(ack.Name, ack.OK, ack.Error)
+				}
 			}
 		}
 	}

@@ -99,13 +99,16 @@ var accentPresets = []AccentPreset{
 }
 
 type uiPrefs struct {
-	ThemeMode    string   `json:"theme_mode,omitempty"`
-	AccentID     string   `json:"accent_id,omitempty"`
-	CustomHex    string   `json:"custom_hex,omitempty"`
-	CloseToTray  *bool    `json:"close_to_tray,omitempty"`
-	SoundEnabled *bool    `json:"sound_enabled,omitempty"`
-	SoundVolume  *float64 `json:"sound_volume,omitempty"`
-	AutoScan     *bool    `json:"auto_scan,omitempty"`
+	ThemeMode         string   `json:"theme_mode,omitempty"`
+	AccentID          string   `json:"accent_id,omitempty"`
+	CustomHex         string   `json:"custom_hex,omitempty"`
+	CloseToTray       *bool    `json:"close_to_tray,omitempty"`
+	SoundEnabled      *bool    `json:"sound_enabled,omitempty"`
+	SoundVolume       *float64 `json:"sound_volume,omitempty"`
+	AutoScan          *bool    `json:"auto_scan,omitempty"`
+	ScheduleMode      string   `json:"schedule_mode,omitempty"`
+	ScheduleAutoClean *bool    `json:"schedule_auto_clean,omitempty"`
+	LastScheduleAt    int64    `json:"last_schedule_at,omitempty"`
 }
 
 func boolOr(p *bool, fallback bool) bool {

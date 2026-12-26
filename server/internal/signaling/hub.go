@@ -228,7 +228,7 @@ func (h *Hub) ServeWS(w http.ResponseWriter, r *http.Request, userID string) {
 			}
 			_ = peer.sendJSON(Envelope{Type: "peers", Peers: h.ListPeers(userID)})
 
-		case "p2p_request", "p2p_accept", "p2p_reject", "p2p_cancel":
+		case "p2p_request", "p2p_accept", "p2p_reject", "p2p_cancel", "p2p_relay_fallback", "p2p_relay_ready":
 			if !registered {
 				continue
 			}

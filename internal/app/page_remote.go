@@ -546,6 +546,8 @@ func (a *App) remoteViewerPane() {
 					kit.Muted("控制").Style(s.FontSize(kit.Rem(0.8)))
 					cleanSwitch("发送键鼠控制", a.rcSendControl, nil)
 				})
+				button.Ghost("同步剪贴板", a.SendRemoteClipboard)
+				button.Ghost("发送文件", a.SendRemoteFileDialog)
 				button.Outline("断开连接", a.DisconnectRemote)
 			})
 		})

@@ -30,9 +30,12 @@ type HostOptions struct {
 	JPEGQuality  int    // 30..95, defaults to 72
 	MaxWidth     int    // downscale target width; defaults to 1280
 	AllowControl bool
-	Capturer     Capturer // optional override for tests
-	Injector     Injector // optional override for tests
-	OnEvent      func(msg string)
+	Capturer       Capturer // optional override for tests
+	Injector       Injector // optional override for tests
+	ReceiveDir     string   // optional override for incoming files
+	OnEvent        func(msg string)
+	OnClipboard    func(text string)
+	OnFileReceived func(name, path string)
 }
 
 // HostInfo describes the running built-in host listener.
@@ -64,6 +67,8 @@ type Host struct {
 	allowControl atomic.Bool
 	framesSent   atomic.Uint64
 	activeConn   *quic.Conn
+	activeCtrl   *quic.Stream
+	activeWmu    sync.Mutex
 	fails        map[string]failRecord
 	running      bool
 	wg           sync.WaitGroup
@@ -283,7 +288,7 @@ func (h *Host) handleConn(parentCtx context.Context, conn *quic.Conn) {
 	h.serveQUICConn(parentCtx, conn, h.opts, "", true)
 }
 
-// PunchedHostSession holds an ephemeral QUIC listener sharing a punched DemuxConn socket.
+// PunchedHostSession holds an ephemeral QUIC listener sharing a punched DemuxConn or RelayPacketConn socket.
 type PunchedHostSession struct {
 	Fingerprint string
 
@@ -292,15 +297,21 @@ type PunchedHostSession struct {
 	opts      HostOptions
 	transport *quic.Transport
 	listener  *quic.Listener
-	demux     *DemuxConn
+	pktConn   net.PacketConn
 	closeOnce sync.Once
 }
 
 // PreparePunchedSession binds an ephemeral TLS 1.3 QUIC listener onto demux so the host
 // can advertise Fingerprint over signaling before completing simultaneous UDP hole punching.
 func (h *Host) PreparePunchedSession(demux *DemuxConn, oneTimeSecret string, opts HostOptions) (*PunchedHostSession, error) {
-	if demux == nil {
-		return nil, errors.New("缺少 UDP 复用通道")
+	return h.PreparePacketSession(demux, oneTimeSecret, opts)
+}
+
+// PreparePacketSession binds an ephemeral TLS 1.3 QUIC listener onto any net.PacketConn
+// (DemuxConn for direct UDP punching, or RelayPacketConn for symmetric-NAT encrypted relay).
+func (h *Host) PreparePacketSession(pktConn net.PacketConn, oneTimeSecret string, opts HostOptions) (*PunchedHostSession, error) {
+	if pktConn == nil {
+		return nil, errors.New("缺少底层传输通道")
 	}
 	if oneTimeSecret == "" {
 		return nil, errors.New("缺少一次性会话凭据")
@@ -337,10 +348,10 @@ func (h *Host) PreparePunchedSession(demux *DemuxConn, oneTimeSecret string, opt
 		KeepAlivePeriod: 5 * time.Second,
 		MaxIdleTimeout:  30 * time.Second,
 	}
-	tr := &quic.Transport{Conn: demux}
+	tr := &quic.Transport{Conn: pktConn}
 	ln, err := tr.Listen(tlsCfg, qCfg)
 	if err != nil {
-		_ = demux.Close()
+		_ = pktConn.Close()
 		_ = tr.Close()
 		return nil, fmt.Errorf("启动穿透监听失败：%w", err)
 	}
@@ -352,7 +363,7 @@ func (h *Host) PreparePunchedSession(demux *DemuxConn, oneTimeSecret string, opt
 		opts:        opts,
 		transport:   tr,
 		listener:    ln,
-		demux:       demux,
+		pktConn:     pktConn,
 	}, nil
 }
 
@@ -367,20 +378,55 @@ func (s *PunchedHostSession) Serve(ctx context.Context) error {
 	return nil
 }
 
-// Close shuts down the ephemeral listener, demux socket, and transport cleanly.
+// Close shuts down the ephemeral listener, packet conn, and transport cleanly.
 func (s *PunchedHostSession) Close() {
 	s.closeOnce.Do(func() {
 		if s.listener != nil {
 			_ = s.listener.Close()
 		}
-		// Close demux before transport so quic-go's listener goroutine unblocks immediately.
-		if s.demux != nil {
-			_ = s.demux.Close()
+		// Close packet conn before transport so quic-go's listener goroutine unblocks immediately.
+		if s.pktConn != nil {
+			_ = s.pktConn.Close()
 		}
 		if s.transport != nil {
 			_ = s.transport.Close()
 		}
 	})
+}
+
+// SendClipboard pushes UTF-8 text to the currently connected remote controller.
+func (h *Host) SendClipboard(text string) error {
+	if len(text) > maxClipboardBytes {
+		return errors.New("剪贴板文本超过上限（256 KB）")
+	}
+	h.mu.Lock()
+	s := h.activeCtrl
+	h.mu.Unlock()
+	if s == nil {
+		return errors.New("当前没有已连接的主控端")
+	}
+	data, err := json.Marshal(clipPayload{Text: text})
+	if err != nil {
+		return err
+	}
+	h.activeWmu.Lock()
+	defer h.activeWmu.Unlock()
+	return writeMsg(s, msgClipSync, data)
+}
+
+// SendFile streams a local file to the currently connected remote controller with SHA-256 verification.
+func (h *Host) SendFile(filePath string, onProgress func(sent, total int64)) (string, error) {
+	h.mu.Lock()
+	s := h.activeCtrl
+	h.mu.Unlock()
+	if s == nil {
+		return "", errors.New("当前没有已连接的主控端")
+	}
+	return streamFileChunks(filePath, func(mt byte, payload []byte) error {
+		h.activeWmu.Lock()
+		defer h.activeWmu.Unlock()
+		return writeMsg(s, mt, payload)
+	}, onProgress)
 }
 
 func (h *Host) serveQUICConn(parentCtx context.Context, conn *quic.Conn, opts HostOptions, overrideSecret string, enforceBruteForce bool) {
@@ -475,12 +521,14 @@ func (h *Host) serveQUICConn(parentCtx context.Context, conn *quic.Conn, opts Ho
 
 	h.mu.Lock()
 	h.activeConn = conn
+	h.activeCtrl = ctrlStream
 	h.peerAddr = conn.RemoteAddr().String()
 	h.mu.Unlock()
 	defer func() {
 		h.mu.Lock()
 		if h.activeConn == conn {
 			h.activeConn = nil
+			h.activeCtrl = nil
 			h.peerAddr = ""
 		}
 		h.mu.Unlock()
@@ -503,7 +551,9 @@ func (h *Host) serveQUICConn(parentCtx context.Context, conn *quic.Conn, opts Ho
 	sessCtx, cancelSess := context.WithCancel(parentCtx)
 	defer cancelSess()
 
-	var writeMu sync.Mutex
+	recv := newFileReceiver(opts.ReceiveDir, opts.OnFileReceived)
+	defer recv.closeAll()
+
 	var innerWG sync.WaitGroup
 	innerWG.Add(1)
 	go func() {
@@ -525,10 +575,26 @@ func (h *Host) serveQUICConn(parentCtx context.Context, conn *quic.Conn, opts Ho
 				}
 			case msgPing:
 				if len(body) >= 8 {
-					writeMu.Lock()
+					h.activeWmu.Lock()
 					_ = writeMsg(ctrlStream, msgPong, body[:8])
-					writeMu.Unlock()
+					h.activeWmu.Unlock()
 				}
+			case msgClipSync:
+				if opts.OnClipboard != nil && len(body) <= maxClipboardBytes+64 {
+					var cp clipPayload
+					if json.Unmarshal(body, &cp) == nil {
+						opts.OnClipboard(cp.Text)
+					}
+				}
+			case msgFileBegin:
+				_ = recv.handleBegin(body)
+			case msgFileChunk:
+				_ = recv.handleChunk(body)
+			case msgFileEnd:
+				ack, _ := recv.handleEnd(body)
+				h.activeWmu.Lock()
+				_ = writeJSON(ctrlStream, msgFileAck, ack)
+				h.activeWmu.Unlock()
 			}
 		}
 	}()
