@@ -1,0 +1,12 @@
+{
+  "name": "阑山设备",
+  "slug": "landevices",
+  "identifier": "com.lanmountain.landevices",
+  "version": "0.1.0",
+  "out": "build",
+  "main": ".",
+  "linux": {
+    "webview": false,
+    "categories": ["Utility"]
+  }
+}

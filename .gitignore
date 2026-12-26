@@ -1,0 +1,19 @@
+# Build outputs
+/build/
+dist/
+*.exe
+*.dll
+*.so
+*.dylib
+*.test
+*.out
+
+# MyGo tooling
+/.mygo/
+mygo_windows_*.syso
+
+# Editor / OS
+.DS_Store
+Thumbs.db
+.idea/
+.vscode/
