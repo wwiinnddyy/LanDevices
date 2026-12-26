@@ -1,0 +1,49 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="512" height="512" viewBox="0 0 512 512" fill="none">
+  <defs>
+    <!-- Rear mountain peak: cool slate balanced for both light and dark surfaces -->
+    <linearGradient id="ldPeakBack" x1="216" y1="128" x2="432" y2="352" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#cbd5e1" stop-opacity="0.92"/>
+      <stop offset="52%" stop-color="#64748b" stop-opacity="0.88"/>
+      <stop offset="100%" stop-color="#475569" stop-opacity="0.82"/>
+    </linearGradient>
+    <!-- Front mountain peak: sculpted slate-charcoal with crisp edge visibility -->
+    <linearGradient id="ldPeakFront" x1="72" y1="108" x2="328" y2="358" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#94a3b8"/>
+      <stop offset="38%" stop-color="#475569"/>
+      <stop offset="100%" stop-color="#1e293b"/>
+    </linearGradient>
+    <!-- Pure sky-blue checkmark -->
+    <linearGradient id="ldCheck" x1="128" y1="204" x2="444" y2="404" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#7dd3fc"/>
+      <stop offset="46%" stop-color="#38bdf8"/>
+      <stop offset="100%" stop-color="#0284c7"/>
+    </linearGradient>
+    <!-- True transparent cutout where the checkmark crosses the mountain ridges -->
+    <mask id="ldCutCheck" maskUnits="userSpaceOnUse" x="0" y="0" width="512" height="512">
+      <rect width="512" height="512" fill="#ffffff"/>
+      <path d="M 136 322 L 222 400 L 434 188"
+            stroke="#000000" stroke-width="84" stroke-linecap="round" stroke-linejoin="round"/>
+    </mask>
+  </defs>
+
+  <!-- Double mountain silhouette aligned on a shared baseline (y=358) -->
+  <g mask="url(#ldCutCheck)">
+    <!-- Rear peak -->
+    <path d="M 192 336 L 308 148 C 320 129 348 129 360 148 L 460 314 C 472 333 458 358 435 358 H 210 C 196 358 184 349 192 336 Z"
+          fill="url(#ldPeakBack)"/>
+    <path d="M 192 336 L 308 148 C 320 129 348 129 360 148 L 460 314 C 472 333 458 358 435 358 H 210 C 196 358 184 349 192 336 Z"
+          stroke="#e2e8f0" stroke-opacity="0.34" stroke-width="3" stroke-linejoin="round"/>
+
+    <!-- Front peak -->
+    <path d="M 54 314 L 172 120 C 185 98 217 98 230 120 L 348 318 C 359 337 345 358 323 358 H 78 C 54 358 40 335 54 314 Z"
+          fill="url(#ldPeakFront)"/>
+    <path d="M 54 314 L 172 120 C 185 98 217 98 230 120 L 348 318 C 359 337 345 358 323 358 H 78 C 54 358 40 335 54 314 Z"
+          stroke="#f8fafc" stroke-opacity="0.28" stroke-width="3.5" stroke-linejoin="round"/>
+  </g>
+
+  <!-- Crisp sky-blue checkmark slicing diagonally across the ridges -->
+  <path d="M 136 322 L 222 400 L 434 188"
+        stroke="url(#ldCheck)" stroke-width="46" stroke-linecap="round" stroke-linejoin="round"/>
+  <path d="M 142 316 L 222 389 L 427 185"
+        stroke="#ffffff" stroke-opacity="0.32" stroke-width="4.5" stroke-linecap="round" stroke-linejoin="round"/>
+</svg>

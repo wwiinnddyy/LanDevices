@@ -8,6 +8,7 @@ import (
 	"github.com/ELY-Open-Source/CrychicUI/sound"
 	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
+	"github.com/wwiinnddyy/LanDevices/resources"
 )
 
 type tabItem struct {
@@ -113,14 +114,10 @@ func (a *App) floatingTitleBar(pillLook s.Attr) {
 		s.Height(56),
 	).Children(func() {
 		// Left floating brand pill
-		ui.Box().BaseStyle(rowBase, s.Gap(8), s.Padding(5, 14, 5, 6)).Style(pillLook, noShrink).Children(func() {
-			ui.Box().BaseStyle(rowBase, s.Justify(s.Center), s.Size(26, 26), noShrink).Style(
-				s.Radius(999),
-				s.Background(s.Palette.Accent),
-				s.TextColor(s.Palette.AccentText),
-			).Children(func() {
-				ui.Icon(icon.Must("shield-check")).Style(iconXs)
-			})
+		ui.Box().BaseStyle(rowBase, s.Gap(8), s.Padding(6, 14, 6, 10)).Style(pillLook, noShrink).Children(func() {
+			if bmp := resources.BrandBitmap(); bmp != nil {
+				ui.Image(bmp).Style(s.Size(22, 22), noShrink)
+			}
 			ui.Text("阑山设备").Style(bold, s.FontSize(kit.Rem(0.9)), single)
 			kit.Muted("LanDevices").Style(s.FontSize(kit.Rem(0.75)), single)
 		})

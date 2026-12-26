@@ -3,8 +3,12 @@
   "slug": "landevices",
   "identifier": "com.lanmountain.landevices",
   "version": "0.1.0",
+  "icon": "resources/icon.png",
   "out": "build",
   "main": ".",
+  "windows": {
+    "icon": "resources/icon.ico"
+  },
   "linux": {
     "webview": false,
     "categories": ["Utility"]
