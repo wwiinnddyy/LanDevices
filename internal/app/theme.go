@@ -6,17 +6,17 @@ import (
 )
 
 var (
-	// Ambient cool-mist gradient backdrop behind all floating cards and tab bar.
-	backdropFrom = s.LightDark(s.Hex("#EDF3F4"), s.Hex("#091114"))
-	backdropTo   = s.LightDark(s.Hex("#DCE8EA"), s.Hex("#0E1A1E"))
+	// Clean neutral canvas behind floating cards (no green/teal cast).
+	backdropFrom = s.LightDark(s.Hex("#F7F9FB"), s.Hex("#0A0A0B"))
+	backdropTo   = s.LightDark(s.Hex("#EEF2F6"), s.Hex("#111317"))
 
-	// Floating card surfaces and tab bar shadows.
-	cardShadow     = s.BoxShadow{Y: 4, Blur: 16, Color: s.RGBA(12, 34, 40, 0.06)}
-	heroShadow     = s.BoxShadow{Y: 10, Blur: 28, Color: s.RGBA(12, 34, 40, 0.09)}
-	floatBarShadow = s.BoxShadow{Y: 10, Blur: 30, Color: s.RGBA(12, 34, 40, 0.11)}
+	// Neutral monochrome elevation shadows.
+	cardShadow     = s.BoxShadow{Y: 2, Blur: 12, Color: s.LightDark(s.RGBA(15, 23, 42, 0.06), s.RGBA(0, 0, 0, 0.35))}
+	heroShadow     = s.BoxShadow{Y: 8, Blur: 24, Color: s.LightDark(s.RGBA(15, 23, 42, 0.08), s.RGBA(0, 0, 0, 0.42))}
+	floatBarShadow = s.BoxShadow{Y: 12, Blur: 32, Color: s.LightDark(s.RGBA(15, 23, 42, 0.13), s.RGBA(0, 0, 0, 0.52))}
 
-	// Translucent floating pill bar tint so scrolling cards soften behind it.
-	floatBarBg = s.LightDark(s.RGBA(255, 255, 255, 0.92), s.RGBA(20, 30, 34, 0.92))
+	// Translucent white/charcoal floating pills so cards soften behind the dock.
+	floatBarBg = s.LightDark(s.RGBA(255, 255, 255, 0.94), s.RGBA(22, 24, 29, 0.92))
 )
 
 var (
@@ -25,43 +25,61 @@ var (
 )
 
 func buildLightTheme() *ui.Theme {
-	t := ui.LightTheme().WithAccent(s.Hex("#0D9488"))
+	t := ui.LightTheme()
+	t.Dark = false
 	t.Background = s.Hex("#FFFFFF")
-	t.Surface = s.Hex("#F1F6F7")
-	t.SurfaceHover = s.Hex("#E4ECEE")
-	t.SurfacePressed = s.Hex("#D6E2E5")
-	t.Border = s.Hex("#D8E4E7")
-	t.BorderStrong = s.Hex("#B4C8CD")
-	t.Text = s.Hex("#0F2024")
-	t.TextMuted = s.Hex("#566F75")
-	t.Success = s.Hex("#0E9F72")
+	t.Surface = s.Hex("#F4F6F9")
+	t.SurfaceHover = s.Hex("#E9EEF3")
+	t.SurfacePressed = s.Hex("#DFE6EE")
+	t.Border = s.Hex("#E2E8F0")
+	t.BorderStrong = s.Hex("#CBD5E1")
+	t.Text = s.Hex("#0F172A")
+	t.TextMuted = s.Hex("#64748B")
+	// Pure sky blue accent with crisp white text contrast.
+	t.Accent = s.Hex("#0284C7")
+	t.AccentHover = s.Hex("#0369A1")
+	t.AccentPressed = s.Hex("#075985")
+	t.AccentText = s.Hex("#FFFFFF")
+	t.InactiveAccent = s.Hex("#94A3B8")
+	t.Selection = s.RGBA(14, 165, 233, 0.22)
+	t.Focus = s.RGBA(14, 165, 233, 0.5)
+	t.Success = s.Hex("#16A34A")
 	t.Warning = s.Hex("#D97706")
 	t.Danger = s.Hex("#DC2626")
-	t.Scrollbar = s.RGBA(15, 32, 36, 0.24)
+	t.Scrollbar = s.RGBA(15, 23, 42, 0.22)
 	t.Radius = 10
 	return t
 }
 
 func buildDarkTheme() *ui.Theme {
-	t := ui.DarkTheme().WithAccent(s.Hex("#2DD4BF"))
-	t.Background = s.Hex("#141F23")
-	t.Surface = s.Hex("#1B292E")
-	t.SurfaceHover = s.Hex("#23343B")
-	t.SurfacePressed = s.Hex("#2B3F47")
-	t.Border = s.Hex("#263940")
-	t.BorderStrong = s.Hex("#39525C")
-	t.Text = s.Hex("#ECF5F6")
-	t.TextMuted = s.Hex("#8BA5AC")
-	t.Success = s.Hex("#34D399")
+	t := ui.DarkTheme()
+	t.Dark = true
+	t.Background = s.Hex("#16181D")
+	t.Surface = s.Hex("#1F2229")
+	t.SurfaceHover = s.Hex("#282C35")
+	t.SurfacePressed = s.Hex("#323742")
+	t.Border = s.Hex("#2A2E38")
+	t.BorderStrong = s.Hex("#3D4352")
+	t.Text = s.Hex("#F8FAFC")
+	t.TextMuted = s.Hex("#94A3B8")
+	// Luminous sky blue accent on clean obsidian black.
+	t.Accent = s.Hex("#38BDF8")
+	t.AccentHover = s.Hex("#7DD3FC")
+	t.AccentPressed = s.Hex("#0EA5E9")
+	t.AccentText = s.Hex("#082F49")
+	t.InactiveAccent = s.Hex("#64748B")
+	t.Selection = s.RGBA(56, 189, 248, 0.28)
+	t.Focus = s.RGBA(56, 189, 248, 0.55)
+	t.Success = s.Hex("#22C55E")
 	t.Warning = s.Hex("#F59E0B")
-	t.Danger = s.Hex("#F87171")
-	t.Scrollbar = s.RGBA(236, 245, 246, 0.26)
+	t.Danger = s.Hex("#EF4444")
+	t.Scrollbar = s.RGBA(248, 250, 252, 0.24)
 	t.Radius = 10
 	return t
 }
 
-// lanLightTheme returns the custom LanMountain jade-teal light theme.
+// lanLightTheme returns the monochrome + sky-blue light theme.
 func lanLightTheme() *ui.Theme { return lightThemeCache }
 
-// lanDarkTheme returns the custom LanMountain glacier-teal dark theme.
+// lanDarkTheme returns the monochrome + sky-blue dark theme.
 func lanDarkTheme() *ui.Theme { return darkThemeCache }

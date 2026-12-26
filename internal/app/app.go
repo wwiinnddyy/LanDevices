@@ -28,20 +28,29 @@ var navItems = []tabItem{
 
 type tabMatch struct{ of *int }
 
-// View builds the floating, card-based LanDevices client shell with a top floating tab bar.
+// View builds the floating, card-based LanDevices client shell with a bottom floating dock.
 func (a *App) View() {
 	a.ctx = ui.Current()
 	a.applyViewTheme()
 
+	pillLook := s.Of(
+		s.Radius(999),
+		s.Background(floatBarBg),
+		s.BorderWidth(1),
+		s.BorderColor(s.Palette.Border),
+		s.Shadow(floatBarShadow),
+	)
+
 	ui.Box().BaseStyle(colBase).Style(
 		filled,
-		ui.GradientFill(ui.LinearGradient{From: backdropFrom, To: backdropTo, Angle: 140}),
+		s.Overflow(s.Clip),
+		ui.GradientFill(ui.LinearGradient{From: backdropFrom, To: backdropTo, Angle: 180}),
 	).Children(func() {
-		a.floatingHeader()
-		a.noticeStrip()
+		// Scrollable card workspace fills the window so content passes cleanly behind the bottom dock.
 		layout.ScrollArea(func() {
-			ui.Column().BaseStyle(colBase, s.Align(s.Center)).Style(fillW, s.Padding(6, 24, 28, 24)).Children(func() {
-				ui.Column().BaseStyle(colBase).Style(fillW, s.MaxWidth(1160)).Children(func() {
+			ui.Column().BaseStyle(colBase, s.Align(s.Center)).Style(fillW, s.Padding(72, 24, 96, 24)).Children(func() {
+				ui.Column().BaseStyle(colBase, s.Gap(16)).Style(fillW, s.MaxWidth(1160)).Children(func() {
+					a.noticeStrip()
 					ui.DynamicOn(a.activePage.Get, func(page string) {
 						switch page {
 						case PageCleaner:
@@ -62,39 +71,38 @@ func (a *App) View() {
 					})
 				})
 			})
-		}).Style(flexGrow, fillW)
+		}).Style(filled)
+
+		// Floating top brand & utility pills
+		a.floatingTopBar(pillLook)
+
+		// Floating bottom pill dock (navigation tabs)
+		a.floatingBottomDock(pillLook)
 	})
 }
 
-func (a *App) floatingHeader() {
-	pillLook := s.Of(
-		s.Radius(999),
-		s.Background(floatBarBg),
-		s.BorderWidth(1),
-		s.BorderColor(s.Palette.Border.Alpha(0.85)),
-		s.Shadow(floatBarShadow),
-	)
-
-	ui.Box().BaseStyle(rowBase, s.Justify(s.Center), s.Padding(14, 24, 10, 24)).Style(fillW, noShrink).Children(func() {
-		ui.Box().BaseStyle(rowBase, s.Gap(12)).Style(fillW, s.MaxWidth(1160)).Children(func() {
+func (a *App) floatingTopBar(pillLook s.Attr) {
+	ui.Box().PassThrough(true).BaseStyle(rowBase, s.Justify(s.Center), s.Padding(14, 24, 0, 24)).Style(
+		s.Position(s.Absolute),
+		s.Top(0),
+		s.Left(0),
+		s.Right(0),
+	).Children(func() {
+		ui.Box().PassThrough(true).BaseStyle(rowBase, s.Gap(12)).Style(fillW, s.MaxWidth(1160)).Children(func() {
 			// Left floating brand pill
 			ui.Box().BaseStyle(rowBase, s.Gap(8), s.Padding(5, 14, 5, 6)).Style(pillLook, noShrink).Children(func() {
-				ui.Box().BaseStyle(rowBase, s.Justify(s.Center), s.Size(30, 30), noShrink).Style(
+				ui.Box().BaseStyle(rowBase, s.Justify(s.Center), s.Size(28, 28), noShrink).Style(
 					s.Radius(999),
 					s.Background(s.Palette.Accent),
 					s.TextColor(s.Palette.AccentText),
 				).Children(func() {
-					ui.Icon(icon.Must("shield-check")).Style(iconSm)
+					ui.Icon(icon.Must("shield-check")).Style(iconXs)
 				})
-				ui.Text("阑山设备").Style(bold, s.FontSize(kit.Rem(0.94)), single)
+				ui.Text("阑山设备").Style(bold, s.FontSize(kit.Rem(0.92)), single)
+				kit.Muted("LanDevices").Style(s.FontSize(kit.Rem(0.76)), single)
 			})
 
-			ui.Box().Style(flexGrow)
-
-			// Center floating pill tab bar
-			a.floatingTabBar(pillLook)
-
-			ui.Box().Style(flexGrow)
+			ui.Box().PassThrough(true).Style(flexGrow)
 
 			// Right floating utility pill
 			ui.Box().BaseStyle(rowBase, s.Gap(4), s.Padding(4, 6)).Style(pillLook, noShrink).Children(func() {
@@ -127,57 +135,62 @@ func (a *App) floatingHeader() {
 	})
 }
 
-func (a *App) floatingTabBar(pillLook s.Attr) {
+func (a *App) floatingBottomDock(pillLook s.Attr) {
 	slide := ui.Animate(&ui.Transition{Animation: ui.Snappy, Match: tabMatch{new(int)}})
 	cover := s.Of(s.Position(s.Absolute), s.Insets(0))
-	ui.Box().BaseStyle(rowBase, s.Gap(2), s.Padding(4)).Style(pillLook, noShrink).FocusGroup(ui.Horizontal).Label("主导航").Children(func() {
-		for _, it := range navItems {
-			id := it.ID
-			on := func() bool { return a.activePage.Get() == id }
-			b := kit.Press(ui.ButtonBase().Label(it.Label).Checked(on).BaseStyle(rowBase, s.Justify(s.Center)).Style(
-				s.Radius(999),
-				s.TextColor(s.Palette.TextMuted),
-				s.Hover(s.TextColor(s.Palette.Text), s.Background(s.Palette.SurfaceHover.Alpha(0.7))),
-				s.Checked(s.TextColor(s.Palette.Accent)),
-			))
-			kit.OnClick(b, sound.Select, func() {
-				if a.activePage.Peek() != id {
-					a.activePage.Set(id)
-				}
-			}).Children(func() {
-				ui.Show(on, func() {
-					ui.Box().Style(cover, slide, s.Radius(999), s.Background(s.Palette.Accent.Alpha(0.14)))
+
+	ui.Box().PassThrough(true).BaseStyle(rowBase, s.Justify(s.Center), s.Padding(0, 24, 18, 24)).Style(
+		s.Position(s.Absolute),
+		s.Bottom(0),
+		s.Left(0),
+		s.Right(0),
+	).Children(func() {
+		ui.Box().BaseStyle(rowBase, s.Gap(4), s.Padding(5)).Style(pillLook, noShrink).FocusGroup(ui.Horizontal).Label("主导航").Children(func() {
+			for _, it := range navItems {
+				id := it.ID
+				on := func() bool { return a.activePage.Get() == id }
+				b := kit.Press(ui.ButtonBase().Label(it.Label).Checked(on).BaseStyle(rowBase, s.Justify(s.Center)).Style(
+					s.Radius(999),
+					s.TextColor(s.Palette.TextMuted),
+					s.Hover(s.TextColor(s.Palette.Text), s.Background(s.Palette.SurfaceHover.Alpha(0.75))),
+					s.Checked(s.TextColor(s.Palette.Accent)),
+				))
+				kit.OnClick(b, sound.Select, func() {
+					if a.activePage.Peek() != id {
+						a.activePage.Set(id)
+					}
+				}).Children(func() {
+					ui.Show(on, func() {
+						ui.Box().Style(cover, slide, s.Radius(999), s.Background(s.Palette.Accent.Alpha(0.14)))
+					})
+					ui.Box().BaseStyle(rowBase, s.Gap(6), s.Padding(8, 14)).Children(func() {
+						ui.Icon(icon.Must(it.Icon)).Style(iconSm)
+						ui.Text(it.Label).Style(s.FontSize(kit.Rem(0.86)), s.FontWeight(func() s.Weight {
+							if on() {
+								return s.Bold
+							}
+							return s.Regular
+						}), single)
+					})
 				})
-				ui.Box().BaseStyle(rowBase, s.Gap(5), s.Padding(6, 11)).Children(func() {
-					ui.Icon(icon.Must(it.Icon)).Style(iconXs)
-					ui.Text(it.Label).Style(s.FontSize(kit.Rem(0.84)), s.FontWeight(func() s.Weight {
-						if on() {
-							return s.Bold
-						}
-						return s.Regular
-					}), single)
-				})
-			})
-		}
+			}
+		})
 	})
 }
 
 func (a *App) noticeStrip() {
 	ui.Show(func() bool { return a.notice.Get() != "" }, func() {
-		ui.Box().BaseStyle(rowBase, s.Justify(s.Center), s.Padding(0, 24, 8, 24)).Style(fillW, noShrink).Children(func() {
-			ui.Box().BaseStyle(rowBase, s.Gap(10), s.Padding(8, 16)).Style(
-				fillW,
-				s.MaxWidth(1160),
-				s.Radius(kit.Radius(1.2)),
-				s.Background(floatBarBg),
-				s.BorderWidth(1),
-				s.BorderColor(func() s.Color { return logLevelColor(a.noticeKind.Get()).Alpha(0.35) }),
-				s.Shadow(cardShadow),
-			).Children(func() {
-				ui.Box().BaseStyle(dotBase).Style(s.Radius(999), s.Background(func() s.Color { return logLevelColor(a.noticeKind.Get()) }))
-				ui.Text(a.notice.Get).Style(s.FontSize(kit.Rem(0.84)), flexGrow, single)
-				button.Ghost("关闭", func() { a.notice.Set("") })
-			})
+		ui.Box().BaseStyle(rowBase, s.Gap(10), s.Padding(10, 16)).Style(
+			fillW,
+			s.Radius(kit.Radius(1.25)),
+			s.Background(s.Palette.Background),
+			s.BorderWidth(1),
+			s.BorderColor(func() s.Color { return logLevelColor(a.noticeKind.Get()).Alpha(0.35) }),
+			s.Shadow(cardShadow),
+		).Children(func() {
+			ui.Box().BaseStyle(dotBase).Style(s.Radius(999), s.Background(func() s.Color { return logLevelColor(a.noticeKind.Get()) }))
+			ui.Text(a.notice.Get).Style(s.FontSize(kit.Rem(0.84)), flexGrow, single)
+			button.Ghost("关闭", func() { a.notice.Set("") })
 		})
 	})
 }
