@@ -32,17 +32,8 @@ func (a *App) cleanerPage() {
 		},
 	)
 
-	ui.Column().BaseStyle(colBase, s.Gap(16)).Style(fillW).Children(func() {
+	ui.Column().BaseStyle(colBase, s.Gap(18), s.Padding(10, 0, 8, 0)).Style(fillW).Children(func() {
 		a.cleanerHero()
-
-		feedback.DismissibleAlert(
-			feedback.ToneInfo,
-			"安全清理保护已开启",
-			"不跟随符号链接、不删除根目录、临时文件跳过 1 小时内活跃项；开发缓存与回收站默认不勾选。",
-			a.cleanTipOpen,
-			feedback.DismissibleAlertOptions{Close: "知道了"},
-		)
-
 		a.cleanerToolbar()
 		a.cleanerList()
 	})
@@ -144,14 +135,14 @@ func (a *App) cleanerHero() {
 					if a.cleanTotalFiles.Get() == 0 {
 						return "未发现可清理的垃圾文件，系统非常干净。"
 					}
-					return fmt.Sprintf("共发现 %d 个可清理文件（%s），当前已选中 %d 个（%s）。",
+					return fmt.Sprintf("共发现 %d 个文件（%s），已选中 %d 个（%s）。",
 						a.cleanTotalFiles.Get(), cleaner.FormatBytes(a.cleanTotalSize.Get()),
 						a.cleanSelFiles.Get(), cleaner.FormatBytes(a.cleanSelSize.Get()))
 				case "done":
 					return fmt.Sprintf("本次共删除 %d 个文件，跳过 %d 个占用或无权限文件。",
 						a.cleanLastFiles.Get(), a.cleanLastSkip.Get())
 				default:
-					return "覆盖当前操作系统临时目录、崩溃转储、应用缓存、浏览器缓存与回收站。"
+					return "跳过 1 小时内活跃文件与符号链接 · 开发缓存和回收站默认不勾选"
 				}
 			}).Style(s.FontSize(kit.Rem(0.86)))
 
@@ -228,7 +219,7 @@ func (a *App) cleanerHero() {
 }
 
 func (a *App) cleanerToolbar() {
-	floatCard().BaseStyle(rowBase, s.Gap(12), s.Padding(10, 16), s.Wrap(true)).Style(fillW).Children(func() {
+	ui.Box().BaseStyle(rowBase, s.Gap(12), s.Padding(0, 4), s.Wrap(true)).Style(fillW).Children(func() {
 		choice.Segments("清理项筛选", []string{"全部", "安全", "谨慎", "有垃圾"}, a.cleanFilter)
 		ui.Box().Style(flexGrow)
 		kit.Muted(func() string {

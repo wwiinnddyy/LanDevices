@@ -97,12 +97,11 @@ func (a *App) policyCard(id string) ui.Element {
 					ui.Text(p.Title).Style(bold, s.FontSize(kit.Rem(0.95)), single)
 					kit.Chip(p.Category, s.Palette.Accent)
 				})
-				kit.Muted("策略来源："+p.Source).Style(s.FontSize(kit.Rem(0.76)), single)
+				kit.Muted(p.Desc).Style(s.FontSize(kit.Rem(0.8)), single)
 			})
 			cleanSwitch("开关"+p.Title, on, func() {
 				a.TogglePolicy(id, on.Peek())
 			})
 		})
-		kit.Muted(p.Desc).Style(s.FontSize(kit.Rem(0.84)))
 	})
 }

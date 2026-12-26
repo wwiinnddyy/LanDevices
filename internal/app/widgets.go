@@ -34,6 +34,16 @@ var (
 	dotBase     = s.Of(s.Size(8, 8), s.NoShrink(true))
 )
 
+func clampPct(v float64) float64 {
+	if v < 0 {
+		return 0
+	}
+	if v > 100 {
+		return 100
+	}
+	return v
+}
+
 func checkStatusLabel(st CheckStatus) string {
 	switch st {
 	case CheckOK:

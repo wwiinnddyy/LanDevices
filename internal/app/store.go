@@ -52,7 +52,6 @@ type App struct {
 	cleanProgress    *ui.Signal[float64]
 	cleanStage       *ui.Signal[string]
 	cleanFilter      *ui.Signal[string] // "全部", "安全", "谨慎", "有垃圾"
-	cleanTipOpen     *ui.Signal[bool]
 	cleanConfirmOpen *ui.Signal[bool]
 	cleanLastFreed   *ui.Signal[int64]
 	cleanLastFiles   *ui.Signal[int]
@@ -143,7 +142,6 @@ func NewWithOptions(opts Options) *App {
 		cleanProgress:    ui.NewSignal(0.0),
 		cleanStage:       ui.NewSignal(""),
 		cleanFilter:      ui.NewSignal("全部"),
-		cleanTipOpen:     ui.NewSignal(true),
 		cleanConfirmOpen: ui.NewSignal(false),
 		cleanLastFreed:   ui.NewSignal(int64(0)),
 		cleanLastFiles:   ui.NewSignal(0),
