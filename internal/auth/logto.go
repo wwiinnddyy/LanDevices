@@ -72,6 +72,7 @@ type tokenResponse struct {
 type persistedSession struct {
 	Endpoint     string `json:"endpoint"`
 	AppID        string `json:"app_id"`
+	IDToken      string `json:"id_token,omitempty"`
 	RefreshToken string `json:"refresh_token,omitempty"`
 	ExpiresAt    int64  `json:"expires_at,omitempty"`
 	User         User   `json:"user"`
@@ -92,6 +93,7 @@ type LogtoClient struct {
 
 	state        State
 	session      Session
+	idToken      string
 	accessToken  string
 	refreshToken string
 }
@@ -192,6 +194,7 @@ func (c *LogtoClient) Configure(cfg Config) (ValidatedConfig, error) {
 	c.validated = &v
 	c.discovery = nil
 	if changed {
+		c.idToken = ""
 		c.accessToken = ""
 		c.refreshToken = ""
 		c.session = Session{}
@@ -412,6 +415,7 @@ func (c *LogtoClient) SignIn(ctx context.Context) (Session, error) {
 
 	c.mu.Lock()
 	c.discovery = disc
+	c.idToken = tok.IDToken
 	c.accessToken = tok.AccessToken
 	c.refreshToken = tok.RefreshToken
 	c.session = sess
@@ -479,6 +483,9 @@ func (c *LogtoClient) Refresh(ctx context.Context) (Session, error) {
 
 	c.mu.Lock()
 	c.discovery = disc
+	if tok.IDToken != "" {
+		c.idToken = tok.IDToken
+	}
 	c.accessToken = tok.AccessToken
 	c.refreshToken = nextRT
 	c.session = sess
@@ -489,10 +496,62 @@ func (c *LogtoClient) Refresh(ctx context.Context) (Session, error) {
 	return sess, nil
 }
 
+// EnsureToken returns a valid signed JWT (resource access_token when configured,
+// otherwise the verified ES384 id_token) for authenticating with the LanDevices server.
+// It automatically rotates the refresh token when the cached token is missing or near expiry.
+func (c *LogtoClient) EnsureToken(ctx context.Context) (string, error) {
+	c.mu.Lock()
+	if c.state != StateSignedIn {
+		c.mu.Unlock()
+		return "", ErrNotSignedIn
+	}
+	pick := c.pickJWTLocked()
+	exp := c.session.ExpiresAt
+	hasRT := c.refreshToken != ""
+	c.mu.Unlock()
+
+	if pick != "" && exp > c.now().Unix()+60 {
+		return pick, nil
+	}
+	if !hasRT {
+		if pick != "" {
+			return pick, nil
+		}
+		return "", ErrNotSignedIn
+	}
+	if _, err := c.Refresh(ctx); err != nil {
+		if pick != "" && exp > c.now().Unix() {
+			return pick, nil
+		}
+		return "", err
+	}
+	c.mu.Lock()
+	pick = c.pickJWTLocked()
+	c.mu.Unlock()
+	if pick == "" {
+		return "", errors.New("账号令牌暂不可用，请重新登录")
+	}
+	return pick, nil
+}
+
+func (c *LogtoClient) pickJWTLocked() string {
+	if c.cfg.Resource != "" && strings.Count(c.accessToken, ".") == 2 {
+		return c.accessToken
+	}
+	if strings.Count(c.idToken, ".") == 2 {
+		return c.idToken
+	}
+	if strings.Count(c.accessToken, ".") == 2 {
+		return c.accessToken
+	}
+	return ""
+}
+
 // SignOut wipes local tokens, cached profile, and persisted session file.
 func (c *LogtoClient) SignOut(context.Context) error {
 	c.mu.Lock()
 	defer c.mu.Unlock()
+	c.idToken = ""
 	c.accessToken = ""
 	c.refreshToken = ""
 	c.session = Session{}
@@ -811,6 +870,7 @@ func (c *LogtoClient) restorePersistedLocked() {
 	if ps.RefreshToken == "" {
 		return
 	}
+	c.idToken = ps.IDToken
 	c.refreshToken = ps.RefreshToken
 	c.session = Session{
 		User:       ps.User,
@@ -830,6 +890,7 @@ func (c *LogtoClient) persistLocked() error {
 	ps := persistedSession{
 		Endpoint:     c.validated.NormalizedEndpoint,
 		AppID:        c.validated.AppID,
+		IDToken:      c.idToken,
 		RefreshToken: c.refreshToken,
 		ExpiresAt:    c.session.ExpiresAt,
 		User:         c.session.User,

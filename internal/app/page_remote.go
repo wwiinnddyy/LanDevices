@@ -14,6 +14,7 @@ import (
 	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 	"github.com/wwiinnddyy/LanDevices/internal/auth"
+	"github.com/wwiinnddyy/LanDevices/internal/p2p"
 	"github.com/wwiinnddyy/LanDevices/internal/remote"
 )
 
@@ -144,7 +145,7 @@ func (a *App) remoteSummaryCards() {
 func (a *App) remoteWorkspaceCard() {
 	floatCard().Style(fillW).Children(func() {
 		ui.Box().BaseStyle(rowBase, s.Justify(s.SpaceBetween), s.Padding(12, 16), s.BorderWidth(0, 0, 1, 0), s.BorderColor(frostedCardBorder)).Style(fillW).Children(func() {
-			choice.Segments("远程协助模式", []string{"发起远控", "被控设置", "账号与说明"}, a.rcTab)
+			choice.Segments("远程协助模式", []string{"同账号设备", "手动直连", "被控设置", "账号与说明"}, a.rcTab)
 			ui.Show(func() bool { return a.rcHostRunning.Get() }, func() {
 				button.CopyButton("复制验证码", func() string { return a.rcHostPassword.Get() }, button.CopyButtonOptions{
 					OnCopy: func() { a.showNotice(LogInfo, "已复制本机访问验证码") },
@@ -154,14 +155,197 @@ func (a *App) remoteWorkspaceCard() {
 
 		ui.DynamicOn(a.rcTab.Get, func(tab string) {
 			switch tab {
+			case "手动直连":
+				a.remoteConnectPanel()
 			case "被控设置":
 				a.remoteHostSettingsPanel()
 			case "账号与说明":
 				a.remoteInfoPanel()
 			default:
-				a.remoteConnectPanel()
+				a.remoteAccountPeersPanel()
 			}
 		})
+	})
+}
+
+func peerOSLabel(osName string) string {
+	switch strings.ToLower(osName) {
+	case "windows":
+		return "Windows"
+	case "linux":
+		return "Linux"
+	case "darwin":
+		return "macOS"
+	default:
+		if osName == "" {
+			return "未知系统"
+		}
+		return osName
+	}
+}
+
+func (a *App) peerNetworkHint(peer p2p.PeerDevice) string {
+	myIP := a.hostInfo.Peek().LocalIP
+	if myIP != "" {
+		myPrefix, _, ok1 := strings.Cut(myIP, ".")
+		for _, la := range peer.LANAddrs {
+			host, _, err := net.SplitHostPort(la)
+			if err != nil {
+				continue
+			}
+			if strings.HasPrefix(host, "192.168.") || strings.HasPrefix(host, "10.") || strings.HasPrefix(host, "172.") {
+				pPrefix, _, ok2 := strings.Cut(host, ".")
+				if ok1 && ok2 && myPrefix == pPrefix && peer.PublicIP == "" {
+					return "局域网直连"
+				}
+				if i := strings.LastIndex(myIP, "."); i > 0 && strings.HasPrefix(host, myIP[:i+1]) {
+					return "局域网直连"
+				}
+			}
+		}
+	}
+	return "跨网穿透"
+}
+
+func (a *App) remoteAccountPeersPanel() {
+	ui.Column().BaseStyle(colBase, s.Gap(15), s.Padding(16)).Style(fillW).Children(func() {
+		ui.DynamicOn(func() string {
+			return a.authState.Get() + "|" + a.authUser.Get().ID
+		}, func(_ string) {
+			if auth.State(a.authState.Peek()) != auth.StateSignedIn {
+				ui.Box().BaseStyle(rowBase, s.Gap(14), s.Padding(14, 16)).Style(
+					fillW,
+					s.Radius(kit.Radius(1.0)),
+					s.Background(s.Palette.Surface.Alpha(0.7)),
+					s.BorderWidth(1),
+					s.BorderColor(s.Palette.Border),
+				).Children(func() {
+					iconTile("user-round-key", s.Palette.Accent)
+					ui.Column().BaseStyle(colBase, s.Gap(2)).Style(flexGrow).Children(func() {
+						ui.Text("绑定灵方账号后自动发现设备").Style(bold, s.FontSize(kit.Rem(0.94)))
+						kit.Muted("在其他电脑登录同一个灵方账号，即可自动列出在线设备并直接发起远程连接，无需输入地址和验证码。").Style(s.FontSize(kit.Rem(0.8)))
+					})
+					button.Outline("账号设置", func() { a.activePage.Set(PageSettings) })
+					button.Solid("立即登录", a.SignInLogto)
+				})
+				return
+			}
+
+			// Signed-in account binding & discovery server controls
+			ui.Column().BaseStyle(colBase, s.Gap(12)).Style(fillW).Children(func() {
+				ui.Box().BaseStyle(rowBase, s.Gap(10), s.Justify(s.SpaceBetween)).Style(fillW).Children(func() {
+					ui.Box().BaseStyle(rowBase, s.Gap(8)).Children(func() {
+						ui.DynamicOn(func() string {
+							return fmt.Sprintf("%v|%d", a.p2pConnected.Get(), len(a.p2pPeers.Get()))
+						}, func(_ string) {
+							if a.p2pConnected.Peek() {
+								kit.Chip(fmt.Sprintf("已绑定 · 在线 %d 台", len(a.p2pPeers.Peek())), s.Palette.Success)
+							} else {
+								kit.Chip("未连接发现服务", s.Palette.TextMuted)
+							}
+						})
+						ui.Show(func() bool { return a.p2pStatusMsg.Get() != "" }, func() {
+							kit.Muted(a.p2pStatusMsg.Get).Style(s.FontSize(kit.Rem(0.78)))
+						})
+					})
+					ui.Box().BaseStyle(rowBase, s.Gap(10)).Children(func() {
+						kit.Muted("允许同账号连接本机").Style(s.FontSize(kit.Rem(0.8)))
+						cleanSwitch("允许同账号连接本机", a.p2pAllowRemote, a.ApplyP2PAllowRemote)
+						button.Outline("刷新列表", a.RefreshP2PPeers)
+					})
+				})
+
+				ui.Box().BaseStyle(rowBase, s.Gap(10)).Style(fillW).Children(func() {
+					kit.Muted("发现服务地址").Style(s.FontSize(kit.Rem(0.82)), noShrink)
+					ui.TextInput(a.p2pServerURL).Placeholder("例如：https://console.example.com（留空复用集控地址）").Label("设备发现服务地址").Style(flexGrow)
+					button.Solid("保存并连接", a.StartP2PDiscovery)
+				})
+
+				ui.Show(func() bool { return a.rcErrorMsg.Get() != "" }, func() {
+					feedback.Alert(feedback.ToneWarning, "连接提示", a.rcErrorMsg.Get)
+				})
+
+				ui.DynamicOn(func() string {
+					peers := a.p2pPeers.Get()
+					return fmt.Sprintf("%v|%s|%d|%v", a.p2pConnected.Get(), a.p2pDialingID.Get(), len(peers), peers)
+				}, func(_ string) {
+					peers := a.p2pPeers.Peek()
+					dialID := a.p2pDialingID.Peek()
+					if !a.p2pConnected.Peek() {
+						ui.Box().BaseStyle(rowBase, s.Gap(12), s.Padding(16)).Style(
+							fillW,
+							s.Radius(kit.Radius(1.0)),
+							s.Background(s.Palette.Surface.Alpha(0.55)),
+							s.BorderWidth(1),
+							s.BorderColor(s.Palette.Border),
+						).Children(func() {
+							iconTile("waypoints", s.Palette.TextMuted)
+							ui.Column().BaseStyle(colBase, s.Gap(2)).Style(flexGrow).Children(func() {
+								ui.Text("等待接入设备发现服务").Style(bold, s.FontSize(kit.Rem(0.9)))
+								kit.Muted("填写并连接自建的设备发现服务地址后，这里会实时列出同一账号下的在线设备。").Style(s.FontSize(kit.Rem(0.8)))
+							})
+						})
+						return
+					}
+					if len(peers) == 0 {
+						ui.Box().BaseStyle(rowBase, s.Gap(12), s.Padding(16)).Style(
+							fillW,
+							s.Radius(kit.Radius(1.0)),
+							s.Background(s.Palette.Surface.Alpha(0.55)),
+							s.BorderWidth(1),
+							s.BorderColor(s.Palette.Border),
+						).Children(func() {
+							iconTile("monitor", s.Palette.Accent)
+							ui.Column().BaseStyle(colBase, s.Gap(2)).Style(flexGrow).Children(func() {
+								ui.Text("暂未发现其他在线设备").Style(bold, s.FontSize(kit.Rem(0.9)))
+								kit.Muted("请在另一台电脑登录同一个灵方账号并接入同一发现服务，设备会自动出现在此处。").Style(s.FontSize(kit.Rem(0.8)))
+							})
+						})
+						return
+					}
+					ui.Column().BaseStyle(colBase, s.Gap(8)).Style(fillW).Children(func() {
+						for _, peer := range peers {
+							target := peer
+							netHint := a.peerNetworkHint(target)
+							ui.Box().BaseStyle(rowBase, s.Gap(12), s.Padding(10, 14)).Style(
+								fillW,
+								s.Radius(kit.Radius(0.95)),
+								s.Background(s.Palette.Surface.Alpha(0.68)),
+								s.BorderWidth(1),
+								s.BorderColor(s.Palette.Border),
+							).Children(func() {
+								iconTile("monitor", s.Palette.Accent)
+								ui.Column().BaseStyle(colBase, s.Gap(2)).Style(flexGrow).Children(func() {
+									ui.Box().BaseStyle(rowBase, s.Gap(8)).Children(func() {
+										ui.Text(target.DeviceName).Style(bold, s.FontSize(kit.Rem(0.9)), single)
+										kit.Chip(peerOSLabel(target.OS), s.Palette.TextMuted)
+										kit.Chip(netHint, s.Palette.Accent)
+									})
+									sub := "允许同账号免密直连"
+									if !target.AllowRemote {
+										sub = "对方已关闭同账号免密直连"
+									} else if target.PublicIP != "" {
+										sub = "在线 · " + target.PublicIP
+									}
+									kit.Muted(sub).Style(s.FontSize(kit.Rem(0.76)), single)
+								})
+								btnLabel := "远程连接"
+								if dialID == target.DeviceID {
+									btnLabel = "正在穿透…"
+								}
+								if target.AllowRemote {
+									button.Solid(btnLabel, func() { a.ConnectP2PPeer(target) })
+								} else {
+									button.Outline("未开放连接", func() { a.ConnectP2PPeer(target) })
+								}
+							})
+						}
+					})
+				})
+			})
+		})
+
+		kit.Muted("画面经加密点对点直连传输，不经服务器中转；若双方均处于严格受限网络下穿透失败，后续可接入中继服务兜底。").Style(s.FontSize(kit.Rem(0.76)))
 	})
 }
 
@@ -264,6 +448,14 @@ func (a *App) remoteHostSettingsPanel() {
 		})
 
 		ui.Box().BaseStyle(rowBase, s.Gap(12)).Style(fillW).Children(func() {
+			ui.Column().BaseStyle(colBase, s.Gap(2)).Style(s.Width(190), noShrink).Children(func() {
+				ui.Text("穿透探测地址（可选）").Style(bold, s.FontSize(kit.Rem(0.92)))
+				kit.Muted("留空自动选用内置可用节点").Style(s.FontSize(kit.Rem(0.76)))
+			})
+			ui.TextInput(a.p2pSTUNServer).Placeholder("host:3478（留空自动探测）").Label("穿透探测地址").Style(flexGrow)
+		})
+
+		ui.Box().BaseStyle(rowBase, s.Gap(12)).Style(fillW).Children(func() {
 			ui.Column().BaseStyle(colBase, s.Gap(2)).Style(flexGrow).Children(func() {
 				ui.Text("允许远程键鼠控制").Style(bold, s.FontSize(kit.Rem(0.92)))
 				kit.Muted("关闭时对方仅可观看画面（实时生效）。").Style(s.FontSize(kit.Rem(0.78)))
@@ -334,6 +526,9 @@ func (a *App) remoteViewerPane() {
 		floatCard().BaseStyle(rowBase, s.Justify(s.SpaceBetween), s.Gap(12), s.Padding(10, 14)).Style(fillW).Children(func() {
 			ui.Box().BaseStyle(rowBase, s.Gap(10)).Children(func() {
 				kit.Chip("已连接", s.Palette.Success)
+				ui.Show(func() bool { return a.rcConnMode.Get() != "" }, func() {
+					kit.Chip(a.rcConnMode.Get, s.Palette.Accent)
+				})
 				ui.Text(func() string {
 					st := a.rcStats.Get()
 					if st.HostName != "" {

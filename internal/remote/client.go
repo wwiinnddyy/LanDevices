@@ -12,6 +12,7 @@ import (
 	"image"
 	"image/draw"
 	"image/jpeg"
+	"net"
 	"strings"
 	"sync"
 	"time"
@@ -46,6 +47,8 @@ type Client struct {
 	mu           sync.Mutex
 	conn         *quic.Conn
 	ctrlStream   *quic.Stream
+	ownedTr      *quic.Transport
+	ownedDemux   *DemuxConn
 	writeMu      sync.Mutex
 	cancel       context.CancelFunc
 	stats        ClientStats
@@ -69,7 +72,42 @@ func (c *Client) Connect(ctx context.Context, rawAddr, password, expectedFingerp
 	if err := ValidateConnectionPassword(password); err != nil {
 		return ClientStats{}, err
 	}
+	dialFn := func(dCtx context.Context, tlsCfg *tls.Config, qCfg *quic.Config) (*quic.Conn, error) {
+		return quic.DialAddr(dCtx, normAddr, tlsCfg, qCfg)
+	}
+	return c.connectQUIC(ctx, dialFn, nil, nil, normAddr, password, expectedFingerprint, clientName, cb)
+}
 
+// ConnectPunched dials peerAddr over an already hole-punched DemuxConn socket,
+// pinning the host's ephemeral TLS certificate fingerprint and authenticating with a one-time secret.
+func (c *Client) ConnectPunched(ctx context.Context, demux *DemuxConn, peerAddr *net.UDPAddr, secret, expectedFingerprint, clientName string, cb ClientCallbacks) (ClientStats, error) {
+	if demux == nil || peerAddr == nil {
+		return ClientStats{}, errors.New("缺少穿透连接参数")
+	}
+	if secret == "" {
+		return ClientStats{}, errors.New("缺少一次性会话凭据")
+	}
+	tr := &quic.Transport{Conn: demux}
+	dialFn := func(dCtx context.Context, tlsCfg *tls.Config, qCfg *quic.Config) (*quic.Conn, error) {
+		return tr.Dial(dCtx, peerAddr, tlsCfg, qCfg)
+	}
+	stats, err := c.connectQUIC(ctx, dialFn, tr, demux, peerAddr.String(), secret, expectedFingerprint, clientName, cb)
+	if err != nil {
+		_ = demux.Close()
+		_ = tr.Close()
+		return ClientStats{}, err
+	}
+	return stats, nil
+}
+
+func (c *Client) connectQUIC(
+	ctx context.Context,
+	dialFn func(context.Context, *tls.Config, *quic.Config) (*quic.Conn, error),
+	ownedTr *quic.Transport,
+	ownedDemux *DemuxConn,
+	displayAddr, password, expectedFingerprint, clientName string,
+	cb ClientCallbacks,
+) (ClientStats, error) {
 	c.Disconnect()
 
 	var peerFP string
@@ -97,9 +135,9 @@ func (c *Client) Connect(ctx context.Context, rawAddr, password, expectedFingerp
 
 	dialCtx, cancelDial := context.WithTimeout(ctx, 8*time.Second)
 	defer cancelDial()
-	conn, err := quic.DialAddr(dialCtx, normAddr, tlsCfg, qCfg)
+	conn, err := dialFn(dialCtx, tlsCfg, qCfg)
 	if err != nil {
-		return ClientStats{}, fmt.Errorf("直连 %s 失败：%w", normAddr, err)
+		return ClientStats{}, fmt.Errorf("直连 %s 失败：%w", displayAddr, err)
 	}
 	ctrlStream, err := conn.OpenStreamSync(dialCtx)
 	if err != nil {
@@ -136,7 +174,7 @@ func (c *Client) Connect(ctx context.Context, rawAddr, password, expectedFingerp
 	sessCtx, cancel := context.WithCancel(context.Background())
 	stats := ClientStats{
 		Connected:       true,
-		PeerAddr:        normAddr,
+		PeerAddr:        displayAddr,
 		HostName:        resp.HostName,
 		Platform:        resp.Platform,
 		PeerFingerprint: peerFP,
@@ -147,6 +185,8 @@ func (c *Client) Connect(ctx context.Context, rawAddr, password, expectedFingerp
 	c.mu.Lock()
 	c.conn = conn
 	c.ctrlStream = ctrlStream
+	c.ownedTr = ownedTr
+	c.ownedDemux = ownedDemux
 	c.cancel = cancel
 	c.stats = stats
 	c.cb = cb
@@ -190,13 +230,17 @@ func (c *Client) Disconnect() {
 	c.mu.Lock()
 	conn := c.conn
 	ctrl := c.ctrlStream
+	ownedTr := c.ownedTr
+	ownedDemux := c.ownedDemux
 	cancel := c.cancel
-	if conn == nil && ctrl == nil && cancel == nil {
+	if conn == nil && ctrl == nil && cancel == nil && ownedTr == nil && ownedDemux == nil {
 		c.mu.Unlock()
 		return
 	}
 	c.conn = nil
 	c.ctrlStream = nil
+	c.ownedTr = nil
+	c.ownedDemux = nil
 	c.cancel = nil
 	c.stats.Connected = false
 	c.mu.Unlock()
@@ -211,6 +255,12 @@ func (c *Client) Disconnect() {
 		_ = conn.CloseWithError(0, "client disconnected")
 	}
 	c.wg.Wait()
+	if ownedDemux != nil {
+		_ = ownedDemux.Close()
+	}
+	if ownedTr != nil {
+		_ = ownedTr.Close()
+	}
 }
 
 func (c *Client) notifyDisconnect(err error) {

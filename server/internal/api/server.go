@@ -19,6 +19,7 @@ import (
 	"github.com/wwiinnddyy/LanDevices/server/internal/auth"
 	"github.com/wwiinnddyy/LanDevices/server/internal/patrol"
 	"github.com/wwiinnddyy/LanDevices/server/internal/rbac"
+	"github.com/wwiinnddyy/LanDevices/server/internal/signaling"
 	"github.com/wwiinnddyy/LanDevices/server/internal/store"
 )
 
@@ -28,17 +29,19 @@ type Config struct {
 	LogtoEndpoint string
 	LogtoAppID    string
 	LogtoAudience string
+	STUNAddr      string
 	DevAuthMode   bool
 	WebFS         fs.FS
 }
 
 // Server exposes the multi-tenant REST API, agent endpoints, and embedded React SPA.
 type Server struct {
-	store    store.Store
-	verifier *auth.Verifier
-	patrol   *patrol.Hub
-	cfg      Config
-	mux      *http.ServeMux
+	store     store.Store
+	verifier  *auth.Verifier
+	patrol    *patrol.Hub
+	signaling *signaling.Hub
+	cfg       Config
+	mux       *http.ServeMux
 }
 
 type ctxKey string
@@ -57,11 +60,12 @@ func New(st store.Store, verifier *auth.Verifier, cfg Config) *Server {
 		cfg.BrandName = "阑山设备集控"
 	}
 	s := &Server{
-		store:    st,
-		verifier: verifier,
-		patrol:   patrol.NewHub(),
-		cfg:      cfg,
-		mux:      http.NewServeMux(),
+		store:     st,
+		verifier:  verifier,
+		patrol:    patrol.NewHub(),
+		signaling: signaling.NewHub(),
+		cfg:       cfg,
+		mux:       http.NewServeMux(),
 	}
 	s.routes()
 	return s
@@ -90,6 +94,10 @@ func (s *Server) routes() {
 	s.mux.HandleFunc("GET /api/v1/me", s.requireUser(s.handleMe))
 	s.mux.HandleFunc("GET /api/v1/orgs", s.requireUser(s.handleListOrgs))
 	s.mux.HandleFunc("POST /api/v1/orgs", s.requireUser(s.handleCreateOrg))
+
+	// Same-account device discovery & P2P hole-punch signaling (strictly isolated by userID)
+	s.mux.HandleFunc("GET /api/v1/p2p/peers", s.requireUser(s.handleP2PPeers))
+	s.mux.HandleFunc("GET /api/v1/p2p/ws", s.requireUser(s.handleP2PWS))
 
 	// Organization-scoped RBAC endpoints
 	s.mux.HandleFunc("GET /api/v1/orgs/{orgID}/overview", s.requireOrgPerm(rbac.PermOrgRead, s.handleOverview))
@@ -150,8 +158,22 @@ func (s *Server) handleMeta(w http.ResponseWriter, _ *http.Request) {
 		"auth_endpoint": s.cfg.LogtoEndpoint,
 		"auth_app_id":   s.cfg.LogtoAppID,
 		"auth_audience": s.cfg.LogtoAudience,
+		"stun_addr":     s.cfg.STUNAddr,
 		"dev_auth_mode": s.cfg.DevAuthMode,
 	})
+}
+
+func (s *Server) handleP2PPeers(w http.ResponseWriter, r *http.Request) {
+	p := principalFrom(r)
+	writeJSON(w, http.StatusOK, map[string]any{
+		"peers":     s.signaling.ListPeers(p.UserID),
+		"stun_addr": s.cfg.STUNAddr,
+	})
+}
+
+func (s *Server) handleP2PWS(w http.ResponseWriter, r *http.Request) {
+	p := principalFrom(r)
+	s.signaling.ServeWS(w, r, p.UserID)
 }
 
 func (s *Server) requireUser(next http.HandlerFunc) http.HandlerFunc {

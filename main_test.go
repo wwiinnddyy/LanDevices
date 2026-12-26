@@ -123,6 +123,7 @@ func waitForText(t *testing.T, tt *ui.Tester, text string) {
 
 func TestLanDevicesClientFlows(t *testing.T) {
 	tmp := t.TempDir()
+	metaDir := t.TempDir()
 	junk := filepath.Join(tmp, "cache.tmp")
 	if err := os.WriteFile(junk, make([]byte, 2048), 0o644); err != nil {
 		t.Fatal(err)
@@ -163,9 +164,10 @@ func TestLanDevicesClientFlows(t *testing.T) {
 		USB: &fakeUSBProvider{drives: []usb.Drive{
 			{MountPath: `E:\`, Label: "KINGSTON", FileSystem: "exFAT", TotalBytes: 32 << 30, FreeBytes: 20 << 30, UsedPct: 37.5},
 		}},
-		AgentConfigPath:   filepath.Join(tmp, "agent_config.json"),
-		RemoteHistoryPath: filepath.Join(tmp, "remote_history.json"),
-		PrefsPath:         filepath.Join(tmp, "ui_prefs.json"),
+		AgentConfigPath:   filepath.Join(metaDir, "agent_config.json"),
+		RemoteHistoryPath: filepath.Join(metaDir, "remote_history.json"),
+		P2PPrefsPath:      filepath.Join(metaDir, "p2p_prefs.json"),
+		PrefsPath:         filepath.Join(metaDir, "ui_prefs.json"),
 		CollectInfo:       func() sysinfo.Info { return fakeInfo },
 		Window: app.WindowActions{
 			Minimize:       func() { minCalls++ },
@@ -260,8 +262,15 @@ func TestLanDevicesClientFlows(t *testing.T) {
 		t.Fatalf("nav remote: %v", err)
 	}
 	tt.Frame()
-	if !tt.HasText("加密直连") || !tt.HasText("192.168.1.10:52888") {
-		t.Fatalf("remote page missing expected built-in state; texts=%q", tt.Texts())
+	if !tt.HasText("加密直连") || !tt.HasText("192.168.1.10:52888") || !tt.HasText("绑定灵方账号后自动发现设备") {
+		t.Fatalf("remote page missing expected same-account binding state; texts=%q", tt.Texts())
+	}
+	if err := tt.Click("手动直连"); err != nil {
+		t.Fatalf("tab remote manual direct: %v", err)
+	}
+	tt.Frame()
+	if !tt.HasText("目标设备地址") {
+		t.Fatalf("remote manual direct tab missing address field; texts=%q", tt.Texts())
 	}
 	if err := tt.Click("被控设置"); err != nil {
 		t.Fatalf("tab remote host settings: %v", err)
@@ -459,9 +468,10 @@ func TestLanDevicesClientFlows(t *testing.T) {
 		AV:                fakeAVEngine{},
 		Auth:              auth.NewLogtoStub(),
 		USB:               &fakeUSBProvider{},
-		AgentConfigPath:   filepath.Join(tmp, "agent_config.json"),
-		RemoteHistoryPath: filepath.Join(tmp, "remote_history.json"),
-		PrefsPath:         filepath.Join(tmp, "ui_prefs.json"),
+		AgentConfigPath:   filepath.Join(metaDir, "agent_config.json"),
+		RemoteHistoryPath: filepath.Join(metaDir, "remote_history.json"),
+		P2PPrefsPath:      filepath.Join(metaDir, "p2p_prefs.json"),
+		PrefsPath:         filepath.Join(metaDir, "ui_prefs.json"),
 		CollectInfo:       func() sysinfo.Info { return fakeInfo },
 	})
 	rtt := ui.NewTester(reloaded.View, 1200, 780)

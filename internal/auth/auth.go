@@ -92,6 +92,12 @@ type Provider interface {
 	Refresh(ctx context.Context) (Session, error)
 }
 
+// TokenProvider is optionally implemented by providers that can supply a signed JWT
+// for authenticating same-account device discovery and P2P signaling.
+type TokenProvider interface {
+	EnsureToken(ctx context.Context) (string, error)
+}
+
 // ValidateConfig checks Logto Native App settings and derives standard /oidc/* endpoints.
 func ValidateConfig(cfg Config) (ValidatedConfig, error) {
 	rawEP := strings.TrimSpace(cfg.Endpoint)

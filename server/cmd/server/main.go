@@ -13,6 +13,7 @@ import (
 	"github.com/wwiinnddyy/LanDevices/server/internal/api"
 	"github.com/wwiinnddyy/LanDevices/server/internal/auth"
 	"github.com/wwiinnddyy/LanDevices/server/internal/store"
+	"github.com/wwiinnddyy/LanDevices/server/internal/stun"
 	"github.com/wwiinnddyy/LanDevices/server/internal/webdist"
 )
 
@@ -34,6 +35,9 @@ func main() {
 	logtoJWKS := envOr("LOGTO_JWKS_URL", logtoIssuer+"/jwks")
 	logtoAppID := strings.TrimSpace(os.Getenv("LOGTO_SPA_APP_ID"))
 	logtoAudience := strings.TrimSpace(os.Getenv("LOGTO_API_AUDIENCE"))
+	logtoNativeAppID := envOr("LOGTO_NATIVE_APP_ID", "6534jktc12qwmxc4lzr8l")
+	stunBind := strings.TrimSpace(os.Getenv("STUN_ADDR"))
+	stunPublic := strings.TrimSpace(os.Getenv("STUN_PUBLIC_ADDR"))
 
 	ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGINT, syscall.SIGTERM)
 	defer stop()
@@ -59,7 +63,17 @@ func main() {
 	if devAuth {
 		log.Println("WARN: DEV_AUTH_MODE=true — X-Dev-User header accepted (disable in production)")
 	}
-	verifier := auth.NewVerifier(logtoIssuer, logtoJWKS, logtoAudience, nil)
+	verifier := auth.NewVerifier(logtoIssuer, logtoJWKS, logtoAudience, nil, logtoNativeAppID)
+	if stunBind != "" {
+		bound, sErr := stun.Serve(ctx, stunBind)
+		if sErr != nil {
+			log.Fatalf("start built-in STUN on %s: %v", stunBind, sErr)
+		}
+		log.Printf("Built-in UDP STUN responder listening on %s", bound)
+		if stunPublic == "" {
+			stunPublic = bound
+		}
+	}
 	webFS, err := webdist.FS()
 	if err != nil {
 		log.Fatalf("load embedded webdist: %v", err)
@@ -72,6 +86,7 @@ func main() {
 			LogtoEndpoint: logtoEndpoint,
 			LogtoAppID:    logtoAppID,
 			LogtoAudience: logtoAudience,
+			STUNAddr:      stunPublic,
 			DevAuthMode:   devAuth,
 			WebFS:         webFS,
 		}),

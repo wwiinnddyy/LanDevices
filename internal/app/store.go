@@ -15,6 +15,7 @@ import (
 	"github.com/wwiinnddyy/LanDevices/internal/auth"
 	"github.com/wwiinnddyy/LanDevices/internal/av"
 	"github.com/wwiinnddyy/LanDevices/internal/cleaner"
+	"github.com/wwiinnddyy/LanDevices/internal/p2p"
 	"github.com/wwiinnddyy/LanDevices/internal/remote"
 	"github.com/wwiinnddyy/LanDevices/internal/sysinfo"
 	"github.com/wwiinnddyy/LanDevices/internal/usb"
@@ -42,6 +43,7 @@ type Options struct {
 	USB               usb.Provider
 	AgentConfigPath   string
 	RemoteHistoryPath string
+	P2PPrefsPath      string
 	PrefsPath         string
 	CollectInfo       func() sysinfo.Info
 	Window            WindowActions
@@ -144,7 +146,18 @@ type App struct {
 	freezeExclusions   *ui.Signal[[]string]
 	freezeNewExclusion *ui.Signal[string]
 
-	// Built-in remote control (pure Go QUIC + TLS 1.3, direct/no relay)
+	// Built-in remote control & same-account P2P discovery
+	p2pManager     *p2p.Manager
+	p2pPrefsPath   string
+	p2pDeviceID    string
+	p2pServerURL   *ui.Signal[string]
+	p2pSTUNServer  *ui.Signal[string]
+	p2pAllowRemote *ui.Signal[bool]
+	p2pConnected   *ui.Signal[bool]
+	p2pStatusMsg   *ui.Signal[string]
+	p2pPeers       *ui.Signal[[]p2p.PeerDevice]
+	p2pDialingID   *ui.Signal[string]
+	rcConnMode     *ui.Signal[string]
 	rcHistoryPath  string
 	rcHistory      *ui.Signal[[]RemoteHistoryEntry]
 	rcTab          *ui.Signal[string]
@@ -296,6 +309,11 @@ func NewWithOptions(opts Options) *App {
 		pPath = defaultUIPrefsPath()
 	}
 	prefs := loadUIPrefs(pPath)
+	p2pPath := opts.P2PPrefsPath
+	if p2pPath == "" {
+		p2pPath = p2p.DefaultPrefsPath()
+	}
+	p2pPrefs := p2p.LoadPrefs(p2pPath)
 	lTheme, dTheme, ulTheme, udTheme := buildThemePair(prefs.AccentID, prefs.CustomHex)
 	initHexInput := prefs.CustomHex
 	if initHexInput == "" {
@@ -356,9 +374,19 @@ func NewWithOptions(opts Options) *App {
 		freezeDataEnabled:  ui.NewSignal(false),
 		freezeExclusions:   ui.NewSignalFunc(initExcl, slices.Equal),
 		freezeNewExclusion: ui.NewSignal(""),
+		p2pPrefsPath:       p2pPath,
+		p2pDeviceID:        p2pPrefs.DeviceID,
+		p2pServerURL:       ui.NewSignal(p2pPrefs.ServerURL),
+		p2pSTUNServer:      ui.NewSignal(p2pPrefs.STUNServer),
+		p2pAllowRemote:     ui.NewSignal(p2pPrefs.AllowRemote),
+		p2pConnected:       ui.NewSignal(false),
+		p2pStatusMsg:       ui.NewSignal(""),
+		p2pPeers:           ui.NewSignalFunc([]p2p.PeerDevice{}, p2pPeersEqual),
+		p2pDialingID:       ui.NewSignal(""),
+		rcConnMode:         ui.NewSignal(""),
 		rcHistoryPath:      rcHistPath,
 		rcHistory:          ui.NewSignalFunc(initHist, slices.Equal),
-		rcTab:          ui.NewSignal("发起远控"),
+		rcTab:              ui.NewSignal("同账号设备"),
 		rcHostRunning:  ui.NewSignal(false),
 		rcHostAddr:     ui.NewSignal(""),
 		rcHostPort:     ui.NewSignal("52888"),
@@ -504,6 +532,46 @@ func NewWithOptions(opts Options) *App {
 			a.heartbeatSec.Set(float64(cfg.HeartbeatSec))
 		}
 	}
+
+	a.p2pManager = p2p.NewManager(ap, a.remoteHost, p2p.Callbacks{
+		OnPeers: func(peers []p2p.PeerDevice) {
+			if peers == nil {
+				peers = []p2p.PeerDevice{}
+			}
+			a.post(func() {
+				a.p2pPeers.Set(peers)
+			})
+		},
+		OnStatus: func(connected bool, msg string) {
+			a.post(func() {
+				a.p2pConnected.Set(connected)
+				a.p2pStatusMsg.Set(msg)
+			})
+		},
+		OnEvent: func(msg string) {
+			a.post(func() {
+				a.appendLog("远控", LogInfo, a.hostInfo.Peek().Hostname, msg)
+				a.showNotice(LogInfo, msg)
+			})
+		},
+		HostOptionsFn: func() remote.HostOptions {
+			return remote.HostOptions{
+				FPS:          int(a.rcHostFPS.Peek()),
+				JPEGQuality:  int(a.rcHostQuality.Peek()),
+				MaxWidth:     1280,
+				AllowControl: a.rcHostAllowCtl.Peek(),
+				OnEvent: func(msg string) {
+					a.post(func() {
+						hi := a.remoteHost.Info()
+						a.rcHostPeer.Set(hi.PeerAddr)
+						a.rcHostFrames.Set(hi.FramesSent)
+						a.appendLog("远控", LogInfo, a.hostInfo.Peek().Hostname, msg)
+						a.showNotice(LogInfo, msg)
+					})
+				},
+			}
+		},
+	})
 
 	a.issueCount = ui.NewMemo(func() int {
 		n := 0
@@ -843,6 +911,9 @@ func (a *App) StartBackgroundServices() {
 	}
 	if a.agentClient != nil && a.agentClient.IsEnrolled() {
 		a.agentClient.Start()
+	}
+	if a.authState.Peek() == string(auth.StateSignedIn) && a.effectiveP2PServerURL() != "" {
+		a.StartP2PDiscovery()
 	}
 	if a.usbMonitor != nil {
 		a.usbMonitor.Start(func(ev usb.Event) {
@@ -2173,11 +2244,169 @@ func (a *App) localRemoteBundle() string {
 	return fmt.Sprintf("直连地址：%s\n访问验证码：%s", ep, pwd)
 }
 
+func (a *App) effectiveP2PServerURL() string {
+	if u := strings.TrimSpace(a.p2pServerURL.Peek()); u != "" {
+		return u
+	}
+	return strings.TrimSpace(a.agentServerURL.Peek())
+}
+
+func (a *App) persistP2PPrefs() {
+	_ = p2p.SavePrefs(a.p2pPrefsPath, p2p.Prefs{
+		DeviceID:    a.p2pDeviceID,
+		ServerURL:   strings.TrimSpace(a.p2pServerURL.Peek()),
+		STUNServer:  strings.TrimSpace(a.p2pSTUNServer.Peek()),
+		AllowRemote: a.p2pAllowRemote.Peek(),
+	})
+}
+
+// StartP2PDiscovery connects to the same-account device discovery & P2P signaling channel.
+func (a *App) StartP2PDiscovery() {
+	if a.p2pManager == nil {
+		return
+	}
+	if auth.State(a.authState.Peek()) != auth.StateSignedIn {
+		a.p2pStatusMsg.Set("请先登录灵方账号")
+		a.showNotice(LogWarn, "请先登录灵方账号后再启用同账号设备发现")
+		return
+	}
+	srvURL := a.effectiveP2PServerURL()
+	if srvURL == "" {
+		a.p2pStatusMsg.Set("请先填写设备发现服务地址")
+		a.showNotice(LogWarn, "请先填写设备发现服务地址")
+		return
+	}
+	a.persistP2PPrefs()
+	info := a.hostInfo.Peek()
+	name := strings.TrimSpace(a.deviceAlias.Peek())
+	if name == "" {
+		name = info.Hostname
+	}
+	a.p2pManager.Start(p2p.Config{
+		ServerURL:   srvURL,
+		STUNServer:  strings.TrimSpace(a.p2pSTUNServer.Peek()),
+		DeviceID:    a.p2pDeviceID,
+		DeviceName:  name,
+		OS:          info.OS,
+		Arch:        info.Arch,
+		AppVersion:  "0.1.0",
+		AllowRemote: a.p2pAllowRemote.Peek(),
+	})
+}
+
+// ApplyP2PAllowRemote persists and propagates whether same-account peers may connect directly.
+func (a *App) ApplyP2PAllowRemote() {
+	allow := a.p2pAllowRemote.Peek()
+	a.persistP2PPrefs()
+	if a.p2pManager != nil {
+		a.p2pManager.UpdateAllowRemote(allow)
+	}
+	if allow {
+		a.showNotice(LogOK, "已允许同账号设备发现并直连本机")
+	} else {
+		a.showNotice(LogInfo, "已关闭同账号免密直连")
+	}
+}
+
+// RefreshP2PPeers asks the signaling channel for an updated peer list.
+func (a *App) RefreshP2PPeers() {
+	if a.p2pManager == nil || !a.p2pManager.Connected() {
+		a.StartP2PDiscovery()
+		return
+	}
+	a.p2pManager.RefreshPeers()
+	a.showNotice(LogInfo, "正在刷新同账号在线设备")
+}
+
+// ConnectP2PPeer initiates simultaneous UDP hole punching and connects to a peer under the same account.
+func (a *App) ConnectP2PPeer(peer p2p.PeerDevice) {
+	if a.p2pManager == nil || !a.p2pManager.Connected() {
+		a.showNotice(LogWarn, "尚未接入设备发现服务")
+		return
+	}
+	if !peer.AllowRemote {
+		a.showNotice(LogWarn, peer.DeviceName+" 未开启同账号直连")
+		return
+	}
+	if a.p2pDialingID.Peek() != "" || a.rcConnecting.Peek() {
+		return
+	}
+	a.rcErrorMsg.Set("")
+	a.rcConnecting.Set(true)
+	a.p2pDialingID.Set(peer.DeviceID)
+	hostName := a.hostInfo.Peek().Hostname
+
+	go func() {
+		ctx, cancel := context.WithTimeout(context.Background(), 22*time.Second)
+		defer cancel()
+		stats, modeLabel, cErr := a.p2pManager.DialPeer(ctx, peer.DeviceID, a.remoteClient, hostName, remote.ClientCallbacks{
+			OnFrame: func(img *image.RGBA) {
+				a.post(func() {
+					a.rcFrame.Set(ui.NewBitmap(img))
+				})
+			},
+			OnStats: func(st remote.ClientStats) {
+				a.post(func() {
+					a.rcStats.Set(st)
+				})
+			},
+			OnDisconnect: func(dErr error) {
+				a.post(func() {
+					a.rcConnected.Set(false)
+					a.rcConnecting.Set(false)
+					a.rcConnMode.Set("")
+					a.rcFrame.Set(nil)
+					msg := "远程会话已断开"
+					if dErr != nil {
+						msg = "远程会话已断开：" + dErr.Error()
+					}
+					a.rcErrorMsg.Set(msg)
+					a.showNotice(LogInfo, "远程会话已断开")
+				})
+			},
+		})
+		a.post(func() {
+			a.rcConnecting.Set(false)
+			a.p2pDialingID.Set("")
+			if cErr != nil {
+				a.rcConnected.Set(false)
+				a.rcErrorMsg.Set(cErr.Error())
+				a.showNotice(LogWarn, cErr.Error())
+				return
+			}
+			a.rcStats.Set(stats)
+			a.rcConnMode.Set(modeLabel)
+			a.rcConnected.Set(true)
+			a.appendLog("远控", LogOK, peer.DeviceName, "已通过"+modeLabel+"建立同账号远控连接")
+			a.showNotice(LogOK, "已连接 "+peer.DeviceName+"（"+modeLabel+"）")
+		})
+	}()
+}
+
+func p2pPeersEqual(a, b []p2p.PeerDevice) bool {
+	if len(a) != len(b) {
+		return false
+	}
+	for i := range a {
+		if a[i].DeviceID != b[i].DeviceID ||
+			a[i].DeviceName != b[i].DeviceName ||
+			a[i].OS != b[i].OS ||
+			a[i].Arch != b[i].Arch ||
+			a[i].AllowRemote != b[i].AllowRemote ||
+			a[i].PublicIP != b[i].PublicIP ||
+			!slices.Equal(a[i].LANAddrs, b[i].LANAddrs) {
+			return false
+		}
+	}
+	return true
+}
+
 // DisconnectRemote closes the active in-app remote viewing session.
 func (a *App) DisconnectRemote() {
 	a.remoteClient.Disconnect()
 	a.rcConnected.Set(false)
 	a.rcConnecting.Set(false)
+	a.rcConnMode.Set("")
 	a.rcFrame.Set(nil)
 	a.showNotice(LogInfo, "已断开远程连接")
 }
@@ -2200,6 +2429,9 @@ func (a *App) ShutdownRemote() {
 	}
 	if a.agentClient != nil {
 		a.agentClient.Stop()
+	}
+	if a.p2pManager != nil {
+		a.p2pManager.Stop()
 	}
 	if a.usbMonitor != nil {
 		a.usbMonitor.Stop()
@@ -2291,6 +2523,9 @@ func (a *App) SignInLogto() {
 			a.logtoStatusMsg.Set("")
 			a.appendLog("账号", LogOK, a.hostInfo.Peek().Hostname, "已登录灵方账号："+label)
 			a.showNotice(LogOK, "欢迎回来，"+label)
+			if a.effectiveP2PServerURL() != "" {
+				a.StartP2PDiscovery()
+			}
 		})
 	}()
 }
@@ -2326,8 +2561,13 @@ func (a *App) SignOutLogto() {
 		a.showNotice(LogErr, err.Error())
 		return
 	}
+	if a.p2pManager != nil {
+		a.p2pManager.Stop()
+	}
 	a.authUser.Set(auth.User{})
 	a.authState.Set(string(a.authProvider.State()))
+	a.p2pConnected.Set(false)
+	a.p2pStatusMsg.Set("")
 	a.logtoStatusMsg.Set("")
 	a.appendLog("账号", LogInfo, a.hostInfo.Peek().Hostname, "已退出灵方账号")
 	a.showNotice(LogInfo, "已退出登录")

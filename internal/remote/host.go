@@ -280,6 +280,110 @@ func (h *Host) clearFail(ip string) {
 }
 
 func (h *Host) handleConn(parentCtx context.Context, conn *quic.Conn) {
+	h.serveQUICConn(parentCtx, conn, h.opts, "", true)
+}
+
+// PunchedHostSession holds an ephemeral QUIC listener sharing a punched DemuxConn socket.
+type PunchedHostSession struct {
+	Fingerprint string
+
+	host      *Host
+	secret    string
+	opts      HostOptions
+	transport *quic.Transport
+	listener  *quic.Listener
+	demux     *DemuxConn
+	closeOnce sync.Once
+}
+
+// PreparePunchedSession binds an ephemeral TLS 1.3 QUIC listener onto demux so the host
+// can advertise Fingerprint over signaling before completing simultaneous UDP hole punching.
+func (h *Host) PreparePunchedSession(demux *DemuxConn, oneTimeSecret string, opts HostOptions) (*PunchedHostSession, error) {
+	if demux == nil {
+		return nil, errors.New("缺少 UDP 复用通道")
+	}
+	if oneTimeSecret == "" {
+		return nil, errors.New("缺少一次性会话凭据")
+	}
+	if opts.FPS <= 0 {
+		opts.FPS = 18
+	}
+	if opts.FPS > 60 {
+		opts.FPS = 60
+	}
+	if opts.JPEGQuality < 30 || opts.JPEGQuality > 95 {
+		opts.JPEGQuality = 72
+	}
+	if opts.MaxWidth <= 0 {
+		opts.MaxWidth = 1280
+	}
+	if opts.Capturer == nil {
+		capProbe, err := newPlatformCapturer()
+		if err != nil {
+			return nil, err
+		}
+		capProbe.Close()
+	}
+	cert, fp, err := generateSelfSignedCert()
+	if err != nil {
+		return nil, fmt.Errorf("生成临时 TLS 证书失败：%w", err)
+	}
+	tlsCfg := &tls.Config{
+		Certificates: []tls.Certificate{cert},
+		NextProtos:   []string{ALPN},
+		MinVersion:   tls.VersionTLS13,
+	}
+	qCfg := &quic.Config{
+		KeepAlivePeriod: 5 * time.Second,
+		MaxIdleTimeout:  30 * time.Second,
+	}
+	tr := &quic.Transport{Conn: demux}
+	ln, err := tr.Listen(tlsCfg, qCfg)
+	if err != nil {
+		_ = demux.Close()
+		_ = tr.Close()
+		return nil, fmt.Errorf("启动穿透监听失败：%w", err)
+	}
+	h.allowControl.Store(opts.AllowControl)
+	return &PunchedHostSession{
+		Fingerprint: fp,
+		host:        h,
+		secret:      oneTimeSecret,
+		opts:        opts,
+		transport:   tr,
+		listener:    ln,
+		demux:       demux,
+	}, nil
+}
+
+// Serve accepts one incoming punched QUIC peer and streams screen/input until disconnect.
+func (s *PunchedHostSession) Serve(ctx context.Context) error {
+	defer s.Close()
+	conn, err := s.listener.Accept(ctx)
+	if err != nil {
+		return err
+	}
+	s.host.serveQUICConn(ctx, conn, s.opts, s.secret, false)
+	return nil
+}
+
+// Close shuts down the ephemeral listener, demux socket, and transport cleanly.
+func (s *PunchedHostSession) Close() {
+	s.closeOnce.Do(func() {
+		if s.listener != nil {
+			_ = s.listener.Close()
+		}
+		// Close demux before transport so quic-go's listener goroutine unblocks immediately.
+		if s.demux != nil {
+			_ = s.demux.Close()
+		}
+		if s.transport != nil {
+			_ = s.transport.Close()
+		}
+	})
+}
+
+func (h *Host) serveQUICConn(parentCtx context.Context, conn *quic.Conn, opts HostOptions, overrideSecret string, enforceBruteForce bool) {
 	defer func() {
 		_ = conn.CloseWithError(0, "session ended")
 	}()
@@ -301,9 +405,11 @@ func (h *Host) handleConn(parentCtx context.Context, conn *quic.Conn) {
 		_ = writeJSON(ctrlStream, msgAuthResp, authResponse{OK: false, Error: "认证请求无效"})
 		return
 	}
-	if err := h.checkBruteForce(remoteIP); err != nil {
-		_ = writeJSON(ctrlStream, msgAuthResp, authResponse{OK: false, Error: err.Error()})
-		return
+	if enforceBruteForce {
+		if err := h.checkBruteForce(remoteIP); err != nil {
+			_ = writeJSON(ctrlStream, msgAuthResp, authResponse{OK: false, Error: err.Error()})
+			return
+		}
 	}
 	var req authRequest
 	if err := json.Unmarshal(payload, &req); err != nil {
@@ -312,23 +418,32 @@ func (h *Host) handleConn(parentCtx context.Context, conn *quic.Conn) {
 	}
 
 	h.mu.Lock()
-	expected := h.password
+	expected := overrideSecret
+	if expected == "" {
+		expected = h.password
+	}
 	busy := h.activeConn != nil
 	h.mu.Unlock()
 
 	if subtle.ConstantTimeCompare([]byte(req.Password), []byte(expected)) != 1 {
-		h.recordFail(remoteIP)
+		if enforceBruteForce {
+			h.recordFail(remoteIP)
+		}
 		_ = writeJSON(ctrlStream, msgAuthResp, authResponse{OK: false, Error: "访问验证码错误"})
-		h.emit("远控连接被拒绝（验证码错误）：" + remoteIP)
+		if opts.OnEvent != nil {
+			opts.OnEvent("远控连接被拒绝（认证失败）：" + remoteIP)
+		}
 		return
 	}
 	if busy {
 		_ = writeJSON(ctrlStream, msgAuthResp, authResponse{OK: false, Error: "当前已有主控端连接中"})
 		return
 	}
-	h.clearFail(remoteIP)
+	if enforceBruteForce {
+		h.clearFail(remoteIP)
+	}
 
-	capImpl := h.opts.Capturer
+	capImpl := opts.Capturer
 	ownsCap := false
 	if capImpl == nil {
 		capImpl, err = newPlatformCapturer()
@@ -341,7 +456,7 @@ func (h *Host) handleConn(parentCtx context.Context, conn *quic.Conn) {
 	if ownsCap {
 		defer capImpl.Close()
 	}
-	inj := h.opts.Injector
+	inj := opts.Injector
 	if inj == nil {
 		inj = newPlatformInjector()
 	}
@@ -369,10 +484,14 @@ func (h *Host) handleConn(parentCtx context.Context, conn *quic.Conn) {
 			h.peerAddr = ""
 		}
 		h.mu.Unlock()
-		h.emit("远控会话已断开：" + remoteIP)
+		if opts.OnEvent != nil {
+			opts.OnEvent("远控会话已断开：" + remoteIP)
+		}
 	}()
 
-	h.emit("主控端已连接：" + remoteIP)
+	if opts.OnEvent != nil {
+		opts.OnEvent("主控端已连接：" + remoteIP)
+	}
 
 	// Open a dedicated server-initiated unidirectional stream for video frames.
 	videoStream, err := conn.OpenUniStreamSync(parentCtx)
@@ -415,7 +534,7 @@ func (h *Host) handleConn(parentCtx context.Context, conn *quic.Conn) {
 	}()
 
 	// Video frame loop
-	interval := time.Second / time.Duration(h.opts.FPS)
+	interval := time.Second / time.Duration(opts.FPS)
 	ticker := time.NewTicker(interval)
 	defer ticker.Stop()
 
@@ -429,8 +548,8 @@ func (h *Host) handleConn(parentCtx context.Context, conn *quic.Conn) {
 			return true
 		}
 		frame := img
-		if img.Bounds().Dx() > h.opts.MaxWidth {
-			frame = downscaleRGBA(img, h.opts.MaxWidth)
+		if img.Bounds().Dx() > opts.MaxWidth {
+			frame = downscaleRGBA(img, opts.MaxWidth)
 		}
 		sum := sampleHash(frame)
 		if !force && sum == lastHash && seq%40 != 0 {
@@ -438,7 +557,7 @@ func (h *Host) handleConn(parentCtx context.Context, conn *quic.Conn) {
 		}
 		lastHash = sum
 		encBuf.Reset()
-		if eErr := jpeg.Encode(&encBuf, frame, &jpeg.Options{Quality: h.opts.JPEGQuality}); eErr != nil {
+		if eErr := jpeg.Encode(&encBuf, frame, &jpeg.Options{Quality: opts.JPEGQuality}); eErr != nil {
 			return true
 		}
 		seq++

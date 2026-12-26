@@ -31,7 +31,7 @@ type Principal struct {
 type Verifier struct {
 	issuer     string
 	jwksURL    string
-	audience   string
+	audiences  []string
 	httpClient *http.Client
 	now        func() time.Time
 
@@ -55,14 +55,32 @@ type jwkKey struct {
 }
 
 // NewVerifier creates a JWKS-backed JWT verifier matching auth.lincube.top (ES384) and standard issuers.
-func NewVerifier(issuer, jwksURL, audience string, client *http.Client) *Verifier {
+// Extra audiences allow accepting both a SaaS API Resource token and the desktop Native App ID token.
+func NewVerifier(issuer, jwksURL, audience string, client *http.Client, extraAudiences ...string) *Verifier {
 	if client == nil {
 		client = &http.Client{Timeout: 10 * time.Second}
+	}
+	var auds []string
+	addAud := func(a string) {
+		a = strings.TrimSpace(a)
+		if a == "" {
+			return
+		}
+		for _, prev := range auds {
+			if prev == a {
+				return
+			}
+		}
+		auds = append(auds, a)
+	}
+	addAud(audience)
+	for _, a := range extraAudiences {
+		addAud(a)
 	}
 	return &Verifier{
 		issuer:     strings.TrimRight(strings.TrimSpace(issuer), "/"),
 		jwksURL:    strings.TrimSpace(jwksURL),
-		audience:   strings.TrimSpace(audience),
+		audiences:  auds,
 		httpClient: client,
 		now:        time.Now,
 	}
@@ -119,7 +137,7 @@ func (v *Verifier) Verify(ctx context.Context, rawJWT string) (Principal, error)
 	if iss, _ := claims["iss"].(string); strings.TrimRight(iss, "/") != v.issuer {
 		return Principal{}, errors.New("JWT issuer 不匹配")
 	}
-	if v.audience != "" && !audContains(claims["aud"], v.audience) {
+	if len(v.audiences) > 0 && !audMatchesAny(claims["aud"], v.audiences) {
 		return Principal{}, errors.New("JWT audience 不匹配")
 	}
 	if exp, ok := claims["exp"].(float64); !ok || int64(exp) < v.now().Unix()-30 {
@@ -258,6 +276,15 @@ func verifyRSA(k jwkKey, input, sig []byte) bool {
 	pub := &rsa.PublicKey{N: new(big.Int).SetBytes(nb), E: e}
 	sum := sha256.Sum256(input)
 	return rsa.VerifyPKCS1v15(pub, crypto.SHA256, sum[:], sig) == nil
+}
+
+func audMatchesAny(aud any, wants []string) bool {
+	for _, w := range wants {
+		if audContains(aud, w) {
+			return true
+		}
+	}
+	return false
 }
 
 func audContains(aud any, want string) bool {
